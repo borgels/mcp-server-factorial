@@ -3,9 +3,10 @@
 // matched against whole secrets only, see test/gateway-whole-secret.test.ts). The round-7 counterfactorials and keys
 // spliced from real outputs.
 import { describe, expect, it } from 'vitest';
+import { nestedFailuresAsStatus } from '../src/errors.js';
 import { createFactorialGateway } from '../src/gateway.js';
 import { visibleTexts } from '../src/key-admission.js';
-import { BASE } from './helpers.js';
+import { API, BASE } from './helpers.js';
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
@@ -56,11 +57,11 @@ async function outputs(accessToken: string): Promise<{ refused?: string; outputs
     return { refused: (error as Error).message, outputs: [(error as Error).message, (error as Error).name], results: [] };
   }
   const results = [
-    await gw.callTool('get_item', { itemId: 'i1' }, { caller: 'person-1', requestId: 'r1' }),
-    await gw.callTool('create_item', { name: 'n' }, { caller: 'person-1', requestId: 'r2' }),
-    await gw.callTool('get_item', { itemId: 'missing' }),
+    await gw.callTool('get_employee', { employeeId: 'i1' }, { caller: 'person-1', requestId: 'r1' }),
+    await gw.callTool('create_task', { name: 'n', assigneeIds: ['1'] }, { caller: 'person-1', requestId: 'r2' }),
+    await gw.callTool('get_employee', { employeeId: 'missing' }),
     await gw.callTool('no_such_tool', {}),
-    await gw.callTool('get_item', { unknown: 1 }),
+    await gw.callTool('get_employee', { unknown: 1 }),
   ];
   return { outputs: [gw.tools, ...records], results };
 }
@@ -127,12 +128,15 @@ describe('failure texts', () => {
       policy: { enableWrites: true },
       fetchImpl: async () => json({ data: { failures: ['Vendor diagnostic'], errors: ['Vendor diagnostic'] } }),
     });
-    for (const result of [await gw.callTool('get_item', { itemId: 'x' }), await gw.callTool('create_item', { name: 'n' })]) {
+    for (const result of [await gw.callTool('get_employee', { employeeId: 'x' }), await gw.callTool('create_task', { name: 'n', assigneeIds: ['1'] })]) {
+      // Every answer is in its fixed form, so a failure list in the body never reaches the host; the body is still
+      // reduced to status-only text first (record in src/factorial/people.ts), as nestedFailuresAsStatus shows below.
+      expect(result.isError, JSON.stringify(result)).toBeUndefined();
       expect(JSON.stringify(result)).not.toContain('Vendor');
-      expect(result.structuredContent).toMatchObject({
-        data: { failures: [{ message: 'Factorial API request failed.' }], errors: [{ message: 'Factorial API request failed.' }] },
-      });
     }
+    expect(nestedFailuresAsStatus({ data: { failures: ['Vendor diagnostic'], errors: ['Vendor diagnostic'] } })).toMatchObject({
+      data: { failures: [{ message: 'Factorial API request failed.' }], errors: [{ message: 'Factorial API request failed.' }] },
+    });
   });
 });
 
@@ -171,10 +175,11 @@ describe('round 8', () => {
         policy: { enableWrites: true },
         fetchImpl: async () => json(body),
       });
-      for (const result of [await gw.callTool('get_item', { itemId: 'x' }), await gw.callTool('create_item', { name: 'n' })]) {
+      for (const result of [await gw.callTool('get_employee', { employeeId: 'x' }), await gw.callTool('create_task', { name: 'n', assigneeIds: ['1'] })]) {
         expect(JSON.stringify(result)).not.toContain('Vendor');
-        expect(JSON.stringify(result.structuredContent)).toContain('"message":"Factorial API request failed."');
       }
+      expect(JSON.stringify(nestedFailuresAsStatus(body))).toContain('"message":"Factorial API request failed."');
+      expect(JSON.stringify(nestedFailuresAsStatus(body))).not.toContain('Vendor');
     }
   });
 
@@ -187,7 +192,7 @@ describe('round 8', () => {
       async () => new Response(null, { status: 302, headers: { location: 'https://elsewhere.invalid/' } }),
     ] as Array<typeof fetch>) {
       const gw = createFactorialGateway({ accessToken: PLAIN, baseUrl: ADDRESS, allowCustomBaseUrl: true, maxAttempts: 1, fetchImpl });
-      const result = await gw.callTool('get_item', { itemId: 'x' });
+      const result = await gw.callTool('get_employee', { employeeId: 'x' });
       expect(result.isError).toBe(true);
       expect(JSON.stringify(result)).not.toContain('vendor-name');
     }

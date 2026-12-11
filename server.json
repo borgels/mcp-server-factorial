@@ -1,19 +1,19 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.borgels/mcp-server-factorial",
-  "title": "Factorial",
-  "description": "Unofficial MCP server for the Factorial API.",
+  "title": "Factorial HR",
+  "description": "Unofficial MCP server for Factorial HR: time off, time tracking, shifts, people and recruiting.",
   "repository": {
     "url": "https://github.com/borgels/mcp-server-factorial",
     "source": "github"
   },
-  "version": "0.8.1",
+  "version": "0.1.0",
   "packages": [
     {
       "registryType": "npm",
       "registryBaseUrl": "https://registry.npmjs.org",
       "identifier": "mcp-server-factorial",
-      "version": "0.8.1",
+      "version": "0.1.0",
       "runtimeHint": "npx",
       "transport": {
         "type": "stdio"
@@ -21,15 +21,15 @@
       "environmentVariables": [
         {
           "name": "FACTORIAL_ACCESS_TOKEN",
-          "description": "API key for the Factorial API.",
+          "description": "OAuth access token (company token) from Factorial ID.",
           "isRequired": true,
           "isSecret": true
         },
         {
           "name": "FACTORIAL_BASE_URL",
-          "description": "Base URL of the Factorial API.",
-          "isRequired": true,
-          "placeholder": "https://api.vendor.test/v1"
+          "description": "Base URL of the Factorial API (default https://api.factorialhr.com).",
+          "isRequired": false,
+          "placeholder": "https://api.factorialhr.com"
         },
         {
           "name": "FACTORIAL_ENABLE_WRITES",

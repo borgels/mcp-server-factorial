@@ -51,7 +51,7 @@ const mcpHeaders = {
 function fakeMcpServer() {
   const client = new FactorialClient({
     accessToken: 'test',
-    baseUrl: 'https://api.vendor.test',
+    baseUrl: 'https://api.factorialhr.com',
     fetchImpl: async () => {
       throw new Error('network access is not allowed in tests');
     },

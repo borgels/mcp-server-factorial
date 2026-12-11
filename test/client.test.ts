@@ -11,7 +11,7 @@ afterEach(() => {
   process.env = { ...originalEnv };
 });
 
-const BASE = 'https://api.vendor.test/v1';
+const BASE = 'https://api.factorialhr.com/v1';
 
 type Handler = (url: string, init?: RequestInit) => Response | unknown | Promise<Response | unknown>;
 
@@ -58,19 +58,29 @@ describe('FactorialClient', () => {
     await new FactorialClient({ accessToken: 'secret-key', baseUrl: `${BASE}/`, fetchImpl }).get('/items/1', { q: 'x' });
 
     expect(seenUrl).toBe(`${BASE}/items/1?q=x`);
-    expect(headersOf(seenInit)[API_KEY_HEADER]).toBe('secret-key');
+    expect(headersOf(seenInit)[API_KEY_HEADER]).toBe('Bearer secret-key');
     expect(headersOf(seenInit)['User-Agent']).toBe(USER_AGENT);
     expect(seenInit?.redirect).toBe('manual');
   });
 
-  it('throws before sending anything when the API key or base URL is missing', async () => {
+  it('throws before sending anything when the access token is missing, and defaults to the production API', async () => {
     const fetchImpl = makeFetch(() => ({}));
     delete process.env.FACTORIAL_ACCESS_TOKEN;
     delete process.env.FACTORIAL_BASE_URL;
 
     await expect(new FactorialClient({ baseUrl: BASE, fetchImpl }).get('/x')).rejects.toThrow('FACTORIAL_ACCESS_TOKEN');
-    await expect(new FactorialClient({ accessToken: 'k', fetchImpl }).get('/x')).rejects.toThrow('FACTORIAL_BASE_URL');
     expect(fetchImpl).not.toHaveBeenCalled();
+    expect(new FactorialClient({ accessToken: 'k', fetchImpl }).buildUrl('/x')).toBe('https://api.factorialhr.com/x');
+  });
+
+  it('sends the token only to Factorial hosts', () => {
+    expect(() => new FactorialClient({ accessToken: 'k', baseUrl: 'https://api.eu2.demo.factorial.dev' })).not.toThrow();
+    expect(() => new FactorialClient({ accessToken: 'k', baseUrl: 'https://api.vendor.test' })).toThrow('Refusing');
+  });
+
+  it('sends an array query value as repeated parameters', () => {
+    const client = new FactorialClient({ accessToken: 'k', baseUrl: BASE });
+    expect(client.buildUrl('/x', { 'ids[]': ['1', '2'], only: true })).toBe(`${BASE}/x?ids%5B%5D=1&ids%5B%5D=2&only=true`);
   });
 
   it('refuses unsafe base URLs without echoing credentials', () => {
@@ -110,6 +120,7 @@ describe('FactorialClient', () => {
     delete process.env.FACTORIAL_MAX_RESPONSE_BYTES;
     process.env.FACTORIAL_ALLOW_CUSTOM_BASE_URL = 'perhaps';
     expect(() => new FactorialClient({ accessToken: 'k', baseUrl: BASE })).toThrow('FACTORIAL_ALLOW_CUSTOM_BASE_URL');
+    delete process.env.FACTORIAL_ALLOW_CUSTOM_BASE_URL;
 
     expect(() => new FactorialClient({ accessToken: 'k', maxConcurrency: 0 })).toThrow('maxConcurrency');
     expect(() => new FactorialClient({ accessToken: 'k', maxConcurrency: Number.NaN })).toThrow('maxConcurrency');
@@ -424,8 +435,8 @@ describe('against a local upstream (real sockets)', () => {
     await expect(client.get('/items/1')).resolves.toEqual({ id: '1' });
     await expect(client.get('/moved')).rejects.toThrow('redirects are not followed');
     expect(seen).toEqual([
-      { url: '/v1/items/1', key: 'local-key-123456' },
-      { url: '/v1/moved', key: 'local-key-123456' },
+      { url: '/v1/items/1', key: 'Bearer local-key-123456' },
+      { url: '/v1/moved', key: 'Bearer local-key-123456' },
     ]);
   });
 

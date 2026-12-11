@@ -1,6 +1,6 @@
 import { z } from 'zod/v4';
 import { UNTRUSTED_CONTENT_NOTE } from './factorial/annotations.js';
-import { DEFAULT_BASE_URL, FactorialClient, type FactorialClientOptions } from './factorial/client.js';
+import { API_VERSION, DEFAULT_BASE_URL, FactorialClient, type FactorialClientOptions } from './factorial/client.js';
 import {
   isToolDisabled,
   resolveInstancePolicy,
@@ -155,6 +155,18 @@ export interface GatewayToolCatalogEntry {
    * (`broad`), false unless a tool declares it.
    */
   readonly broad: boolean;
+  /**
+   * True for a self tool: it works only on the person in `actAs` (their one active employee in Factorial, found by the
+   * verified email) and takes no employee in its input. A host gives it to a role that may see and change only the
+   * person's own data. From the tool table (`self`), false unless a tool declares it.
+   */
+  readonly self: boolean;
+  /**
+   * True for a team tool: it works only on the team of the person in `actAs` (employees whose manager or time-off
+   * manager they are, and members of teams they lead in Factorial) and refuses anyone else before anything is sent.
+   * From the tool table (`team`), false unless a tool declares it.
+   */
+  readonly team: boolean;
 }
 
 export interface FactorialGatewayOptions extends Omit<FactorialClientOptions, 'accessToken' | 'baseUrl' | 'credentialEnv'> {
@@ -248,6 +260,8 @@ export const factorialToolCatalog: readonly GatewayToolCatalogEntry[] = deepFree
     ...toGatewayDefinition(tool),
     upstream: tool.upstream.map(operation => ({ ...operation })),
     broad: tool.broad === true,
+    self: tool.self === true,
+    team: tool.team === true,
   })),
 );
 
@@ -261,7 +275,7 @@ export interface GatewayServerInfo {
   readonly vendorApi: string | null;
 }
 
-export const factorialServerInfo: GatewayServerInfo = Object.freeze({ functionsVersion: FUNCTIONS_VERSION, vendorApi: null });
+export const factorialServerInfo: GatewayServerInfo = Object.freeze({ functionsVersion: FUNCTIONS_VERSION, vendorApi: API_VERSION });
 
 function requiredCredential(options: FactorialGatewayOptions, name: 'accessToken' | 'baseUrl'): string {
   const given: unknown = (options as Partial<FactorialGatewayOptions> | undefined)?.[name];

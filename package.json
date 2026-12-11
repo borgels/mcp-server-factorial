@@ -1,8 +1,8 @@
 {
   "name": "mcp-server-factorial",
-  "version": "0.8.1",
+  "version": "0.1.0",
   "mcpName": "io.github.borgels/mcp-server-factorial",
-  "description": "Unofficial MCP server for the Factorial API.",
+  "description": "MCP server for the Factorial HR API: employees, time off, time tracking, shifts, documents, tasks, expenses and recruiting.",
   "type": "module",
   "main": "./dist/transports/stdio.js",
   "exports": {
@@ -38,7 +38,13 @@
   "keywords": [
     "mcp",
     "model-context-protocol",
-    "factorial"
+    "factorial",
+    "factorialhr",
+    "hr",
+    "time-off",
+    "time-tracking",
+    "shift-planning",
+    "registro-de-jornada"
   ],
   "author": "",
   "license": "FSL-1.1-ALv2",

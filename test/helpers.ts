@@ -6,7 +6,8 @@ import { FactorialClient } from '../src/factorial/client.js';
 import { createFactorialGateway } from '../src/gateway.js';
 import { createServer } from '../src/server.js';
 
-export const BASE = 'https://api.vendor.test/v1';
+export const BASE = 'https://api.factorialhr.com';
+export const API = `${BASE}/api/2026-10-01/resources`;
 
 export type Stub = { status?: number; body?: unknown; raw?: string };
 

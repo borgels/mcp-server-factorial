@@ -84,6 +84,17 @@ export interface ToolDefinition<S extends z.ZodRawShape = z.ZodRawShape> {
    */
   broad?: boolean;
   /**
+   * True for a tool bound to the person the host makes the call for (actAs): it reads or changes only that person's
+   * own data in Factorial and takes no employee id. Published as `self` in the gateway catalog. Default false.
+   */
+  self?: boolean;
+  /**
+   * True for a tool bound to the person's team (their direct and time-off reports and the members of teams they lead
+   * in Factorial): an employee outside it is refused before anything is sent. Published as `team` in the gateway
+   * catalog. Default false.
+   */
+  team?: boolean;
+  /**
    * A batch tool (src/batch.ts): its input has `items` with 1 to `maxItems` rows, and its answer one outcome per row.
    * `itemLogFields` names the fields of a row that a host may log per row before the call (ids and numbers, never
    * free text). Published as `batch` in the gateway catalog.
@@ -352,6 +363,7 @@ export const FACTORIAL_TOOLS: ToolDefinition[] = [
   }),
   defineTool({
     name: 'factorial_get_my_profile',
+    self: true,
     title: 'My profile (Factorial)',
     description: `The person's own employee record and manager. ${myNote}`,
     inputShape: {},
@@ -369,6 +381,7 @@ export const FACTORIAL_TOOLS: ToolDefinition[] = [
   }),
   defineTool({
     name: 'factorial_list_my_team',
+    team: true,
     title: 'My team (Factorial)',
     description: `The people in the person's team, with work email and workplace. ${teamNote}`,
     inputShape: {},
@@ -406,6 +419,7 @@ export const FACTORIAL_TOOLS: ToolDefinition[] = [
   }),
   defineTool({
     name: 'factorial_list_my_leaves',
+    self: true,
     title: 'My leaves (Factorial)',
     description: `The person's own leaves with status. ${myNote}`,
     inputShape: {
@@ -427,6 +441,7 @@ export const FACTORIAL_TOOLS: ToolDefinition[] = [
   }),
   defineTool({
     name: 'factorial_list_team_leaves',
+    team: true,
     title: "My team's leaves (Factorial)",
     description: `Leaves of the person's team, e.g. those waiting for a decision. ${teamNote}`,
     inputShape: {
@@ -464,6 +479,7 @@ export const FACTORIAL_TOOLS: ToolDefinition[] = [
   }),
   defineTool({
     name: 'factorial_request_my_leave',
+    self: true,
     title: 'Request my leave (Factorial)',
     description: `Request time off for the person, which their approver decides on in Factorial. ${myNote}`,
     inputShape: newLeaveShape,
@@ -482,6 +498,7 @@ export const FACTORIAL_TOOLS: ToolDefinition[] = [
   }),
   defineTool({
     name: 'factorial_cancel_my_leave',
+    self: true,
     title: 'Cancel my leave request (Factorial)',
     description: `Delete one of the person's own leave requests that is still waiting for a decision and has not begun; checked right before. ${myNote}`,
     inputShape: { leaveId: idSchema.describe('Leave id.') },
@@ -538,6 +555,7 @@ export const FACTORIAL_TOOLS: ToolDefinition[] = [
       }),
       defineTool({
         name: `factorial_${decision}_team_leave`,
+        team: true,
         title: `${verb} a team member's leave (Factorial)`,
         description: `${verb} a leave of someone in the person's team that is waiting for a decision. Never the person's own. ${teamNote}`,
         inputShape: { leaveId: idSchema.describe('Leave id.') },
@@ -580,6 +598,7 @@ export const FACTORIAL_TOOLS: ToolDefinition[] = [
   }),
   defineTool({
     name: 'factorial_list_my_balances',
+    self: true,
     title: 'My time-off balance (Factorial)',
     description: `The person's own holiday and time-off balances. ${myNote}`,
     inputShape: { referenceDate: dateSchema.optional().describe('Balance as of this day (default today).') },
@@ -598,6 +617,7 @@ export const FACTORIAL_TOOLS: ToolDefinition[] = [
   }),
   defineTool({
     name: 'factorial_list_team_balances',
+    team: true,
     title: "My team's time-off balances (Factorial)",
     description: `Holiday and time-off balances of the person's team. ${teamNote}`,
     inputShape: { referenceDate: dateSchema.optional().describe('Balance as of this day (default today).') },
@@ -631,6 +651,7 @@ export const FACTORIAL_TOOLS: ToolDefinition[] = [
   }),
   defineTool({
     name: 'factorial_list_my_clock_records',
+    self: true,
     title: 'My clock records (Factorial)',
     description: `The person's own clock-in and clock-out records in a period. ${myNote}`,
     inputShape: periodShape,
@@ -648,6 +669,7 @@ export const FACTORIAL_TOOLS: ToolDefinition[] = [
   }),
   defineTool({
     name: 'factorial_list_team_clock_records',
+    team: true,
     title: "My team's clock records (Factorial)",
     description: `Clock records of the person's team in a period. ${teamNote}`,
     inputShape: { ...periodShape, employeeId: idSchema.optional().describe('Only this team member.') },
@@ -679,6 +701,7 @@ export const FACTORIAL_TOOLS: ToolDefinition[] = [
   }),
   defineTool({
     name: 'factorial_team_worked_time',
+    team: true,
     title: "My team's worked time (Factorial)",
     description: `Worked minutes per person in the team in a period. ${teamNote}`,
     inputShape: periodShape,
@@ -697,6 +720,7 @@ export const FACTORIAL_TOOLS: ToolDefinition[] = [
   }),
   defineTool({
     name: 'factorial_my_clock_status',
+    self: true,
     title: 'Am I clocked in? (Factorial)',
     description: `Whether the person is clocked in right now. ${myNote}`,
     inputShape: {},
@@ -715,6 +739,7 @@ export const FACTORIAL_TOOLS: ToolDefinition[] = [
   ...(['in', 'out'] as const).map(direction =>
     defineTool({
       name: `factorial_clock_${direction}`,
+      self: true,
       title: `Clock me ${direction} (Factorial)`,
       description: `Clock the person ${direction} now, as in the Factorial app. ${myNote}`,
       inputShape:
@@ -751,6 +776,7 @@ export const FACTORIAL_TOOLS: ToolDefinition[] = [
   }),
   defineTool({
     name: 'factorial_create_my_clock_record',
+    self: true,
     title: 'Add my clock record (Factorial)',
     description: `Add a worked period to the person's own time register afterwards. Factorial's own rules for closed periods apply. ${myNote}`,
     inputShape: clockRecordInput,
@@ -783,6 +809,7 @@ export const FACTORIAL_TOOLS: ToolDefinition[] = [
   }),
   defineTool({
     name: 'factorial_update_my_clock_record',
+    self: true,
     title: 'Correct my clock record (Factorial)',
     description: `Correct the times or note of one of the person's own clock records; checked to be theirs first. ${myNote}`,
     inputShape: clockChangeShape,
@@ -820,6 +847,7 @@ export const FACTORIAL_TOOLS: ToolDefinition[] = [
   }),
   defineTool({
     name: 'factorial_list_my_planned_shifts',
+    self: true,
     title: 'My planned shifts (Factorial)',
     description: `The person's own planned shifts in a period. ${myNote}`,
     inputShape: periodShape,
@@ -837,6 +865,7 @@ export const FACTORIAL_TOOLS: ToolDefinition[] = [
   }),
   defineTool({
     name: 'factorial_list_team_planned_shifts',
+    team: true,
     title: "My team's planned shifts (Factorial)",
     description: `The shift plan of the person's team in a period. ${teamNote}`,
     inputShape: periodShape,
@@ -891,6 +920,7 @@ export const FACTORIAL_TOOLS: ToolDefinition[] = [
   }),
   defineTool({
     name: 'factorial_create_team_planned_shift',
+    team: true,
     title: 'Plan a shift for my team (Factorial)',
     description: `Put a shift in the plan for someone in the person's team. ${teamNote}`,
     inputShape: plannedShiftRow.shape,
@@ -927,6 +957,7 @@ export const FACTORIAL_TOOLS: ToolDefinition[] = [
   }),
   defineTool({
     name: 'factorial_delete_team_planned_shift',
+    team: true,
     title: "Remove a planned shift in my team (Factorial)",
     description: `Remove a planned shift of someone in the person's team that has not begun; checked right before. ${teamNote}`,
     inputShape: { shiftId: idSchema.describe('Planned shift id.') },
@@ -964,6 +995,7 @@ export const FACTORIAL_TOOLS: ToolDefinition[] = [
   }),
   defineTool({
     name: 'factorial_list_my_documents',
+    self: true,
     title: 'My documents (Factorial)',
     description: `The person's own documents (payslips, contract, certificates) by name and date. ${myNote}`,
     inputShape: {},
@@ -981,6 +1013,7 @@ export const FACTORIAL_TOOLS: ToolDefinition[] = [
   }),
   defineTool({
     name: 'factorial_list_my_tasks',
+    self: true,
     title: 'My tasks (Factorial)',
     description: `Tasks assigned to the person, e.g. onboarding steps. ${myNote}`,
     inputShape: { status: z.enum(['todo', 'in_progress', 'done', 'discarded']).optional() },
@@ -998,6 +1031,7 @@ export const FACTORIAL_TOOLS: ToolDefinition[] = [
   }),
   defineTool({
     name: 'factorial_create_my_task',
+    self: true,
     title: 'Add a task for me (Factorial)',
     description: `Add a task assigned to the person. ${myNote}`,
     inputShape: { name: freeText(200), content: freeText(2000).optional(), dueOn: dateSchema.optional() },
@@ -1016,6 +1050,7 @@ export const FACTORIAL_TOOLS: ToolDefinition[] = [
   }),
   defineTool({
     name: 'factorial_set_my_task_status',
+    self: true,
     title: 'Mark my task (Factorial)',
     description: `Mark a task assigned to the person as to do, in progress or done; checked to be theirs first. ${myNote}`,
     inputShape: { taskId: idSchema.describe('Task id.'), status: z.enum(['todo', 'in_progress', 'done']) },
