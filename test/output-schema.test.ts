@@ -4,7 +4,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { factorialGatewayTools, factorialToolCatalog } from '../src/gateway.js';
 import { isoDate } from '../src/factorial/people.js';
-import { decimalString } from '../src/factorial/views.js';
+import { centsToDecimal } from '../src/factorial/views.js';
 import { FACTORIAL_TOOLS, mcpToolResult, OUTPUT_NOT_IN_FORM_NOTE } from '../src/tools/factorial.js';
 import { API, connect, gateway, texts } from './helpers.js';
 
@@ -24,8 +24,10 @@ const EXPENSE = {
   id: 9001,
   employee_id: 4,
   merchant_name: 'Café Sol',
-  category: 'meals',
-  amount: '24.5',
+  category: { id: '3', name: 'meals' },
+  amount: 2450,
+  reimbursable_amount: 2450,
+  reimbursable_currency: 'eur',
   currency: 'eur',
   status: 'approved',
   effective_on: '2026-11-27T00:00:00Z',
@@ -37,10 +39,13 @@ const EXPENSE = {
 const IN_FORM = {
   id: '9001',
   employeeId: '4',
+  employeeName: null,
   merchant: 'Café Sol',
   category: 'meals',
   amount: '24.50',
   currency: 'EUR',
+  reimbursableAmount: '24.50',
+  reimbursableCurrency: 'EUR',
   status: 'approved',
   effectiveOn: '2026-11-27',
   description: 'Lunch with a customer',
@@ -61,14 +66,14 @@ describe('the form', () => {
   });
 
   it('writes amounts as decimal strings without a float, and dates as ISO dates', () => {
-    expect(decimalString('12400.5')).toBe('12400.50');
-    expect(decimalString('-3')).toBe('-3.00');
-    expect(decimalString(19.9)).toBe('19.90');
-    expect(decimalString(0.1 + 0.2)).toBe('0.30');
-    expect(decimalString(19.999)).toBeNull();
-    expect(decimalString(1e21)).toBeNull();
-    expect(decimalString('1.005')).toBeNull();
-    expect(decimalString('12.400,50')).toBeNull();
+    // Factorial gives amounts and hours in hundredths (cents): written out as text, never through a float.
+    expect(centsToDecimal(1240050)).toBe('12400.50');
+    expect(centsToDecimal(-300)).toBe('-3.00');
+    expect(centsToDecimal(5)).toBe('0.05');
+    expect(centsToDecimal('1990')).toBe('19.90');
+    expect(centsToDecimal(19.9)).toBeNull();
+    expect(centsToDecimal('12.400,50')).toBeNull();
+    expect(centsToDecimal(null)).toBeNull();
     expect(isoDate('2026-11-27T10:00:00+01:00')).toBe('2026-11-27');
     expect(isoDate('27.11.2026')).toBeNull();
   });
@@ -94,10 +99,13 @@ describe('the gateway', () => {
         {
           id: '9002',
           employeeId: null,
+          employeeName: null,
           merchant: null,
           category: null,
           amount: null,
           currency: null,
+          reimbursableAmount: null,
+          reimbursableCurrency: null,
           status: null,
           effectiveOn: null,
           description: null,

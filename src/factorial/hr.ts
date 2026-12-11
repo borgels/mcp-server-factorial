@@ -4,6 +4,7 @@ import { formatUnknownError } from '../errors.js';
 import { encodePathParam } from '../path-params.js';
 import { API_PREFIX, type UpstreamClient } from './client.js';
 import {
+  callerEmployeeId,
   credentials,
   fullName,
   idOf,
@@ -20,14 +21,20 @@ import { redactInScope } from './policy.js';
 import {
   balanceView,
   clockRecordView,
+  clockRequestView,
+  decisionOf,
   documentView,
   employeeView,
   expenseView,
+  holidayView,
   leaveTypeView,
   leaveView,
   memberView,
+  overtimeView,
   plannedShiftView,
   taskView,
+  type AllowanceInfo,
+  type Names,
 } from './views.js';
 
 /**
@@ -35,13 +42,17 @@ import {
  * encodePathParam; every answer is mapped into its fixed form (src/factorial/views.ts).
  *
  * Three kinds of tools:
- * - company-wide (HR): any employee, chosen by the input;
+ * - company-wide (HR): any employee, chosen by the input. A change that is about the person themselves (deciding or
+ *   deleting their own leave or overtime, changing their own record) is refused when the host says who the person is;
  * - "my" tools: bound to the person the host makes the call for (src/factorial/people.ts, myEmployeeId); they never
- *   take an employee id;
- * - "team" tools: bound to the person's team (myTeam); an employee outside the team is refused before anything is sent.
+ *   take an employee id. A person's own changes to the time register go as requests their approver decides on;
+ * - "team" tools: bound to the person's team (myTeam); an employee outside the team is refused before anything is sent,
+ *   and a team lead never decides on their own requests.
  */
 
 const P = API_PREFIX;
+const DAY_MS = 86_400_000;
+const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
 
 function today(): string {
   return new Date().toISOString().slice(0, 10);
@@ -49,6 +60,82 @@ function today(): string {
 
 function ids(values: Iterable<string>): string[] {
   return [...values];
+}
+
+/** A calendar date as Factorial writes it, and a real one ("2026-02-30" is not). */
+export function isValidDay(value: unknown): value is string {
+  if (typeof value !== 'string' || !ISO_DAY.test(value)) return false;
+  const parsed = new Date(`${value}T00:00:00Z`);
+  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+}
+
+/** A moment Factorial gave, as milliseconds; undefined when it is not a time that can be read. */
+function momentOf(value: unknown): number | undefined {
+  if (typeof value !== 'string' || value.trim() === '') return undefined;
+  const ms = Date.parse(value);
+  return Number.isFinite(ms) ? ms : undefined;
+}
+
+function nextDay(day: string): string {
+  return new Date(Date.parse(`${day}T00:00:00Z`) + DAY_MS).toISOString().slice(0, 10);
+}
+
+// ------------------------------------------------------------------------------------------------------- names
+
+/** Names of employees by id and by access id (document signees name an access id), read once per call. */
+async function employeeNames(client: UpstreamClient, wanted: Iterable<string | null>): Promise<{ byId: Map<string, string>; byAccess: Map<string, string> }> {
+  try {
+    return await readEmployeeNames(client, wanted);
+  } catch {
+    // Names are a help, not the answer: an answer without them is better than none.
+    return { byId: new Map(), byAccess: new Map() };
+  }
+}
+
+async function readEmployeeNames(client: UpstreamClient, wanted: Iterable<string | null>): Promise<{ byId: Map<string, string>; byAccess: Map<string, string> }> {
+  const unique = [...new Set([...wanted].filter((id): id is string => id !== null))];
+  const byId = new Map<string, string>();
+  const byAccess = new Map<string, string>();
+  for (let start = 0; start < unique.length; start += 100) {
+    const { rows } = await listAll(client, 'employees/employees', { 'ids[]': unique.slice(start, start + 100) }, 2);
+    for (const row of rows) {
+      const name = fullName(row);
+      const id = idOf(row.id);
+      const access = idOf(row.access_id);
+      if (name && id) byId.set(id, name);
+      if (name && access) byAccess.set(access, name);
+    }
+  }
+  return { byId, byAccess };
+}
+
+/** Every employee's name, for the signees of documents, which Factorial names by access id. */
+async function allEmployeeNames(client: UpstreamClient): Promise<Map<string, string>> {
+  const rows = await listAll(client, 'employees/employees').then(answer => answer.rows, () => [] as Row[]);
+  const byAccess = new Map<string, string>();
+  for (const row of rows) {
+    const name = fullName(row);
+    const access = idOf(row.access_id);
+    if (name && access) byAccess.set(access, name);
+  }
+  return byAccess;
+}
+
+async function locationNames(client: UpstreamClient): Promise<Map<string, string>> {
+  // Names are a help, not the answer: without them the workplace is given by id only.
+  const rows = await listAll(client, 'locations/locations', {}, 5).then(answer => answer.rows, () => [] as Row[]);
+  const names = new Map<string, string>();
+  for (const row of rows) {
+    const id = idOf(row.id);
+    const name = text(row.name);
+    if (id && name) names.set(id, name);
+  }
+  return names;
+}
+
+async function namesFor(client: UpstreamClient, rows: Row[], field = 'employee_id'): Promise<Names> {
+  if (rows.length === 0) return {};
+  return { employees: (await employeeNames(client, rows.map(row => idOf(row[field])))).byId };
 }
 
 // ---------------------------------------------------------------------------------------------- connection and org
@@ -97,7 +184,27 @@ export async function listOrgUnits(client: UpstreamClient) {
 
 export async function listLeaveTypes(client: UpstreamClient, input: { activeOnly?: boolean }) {
   const { rows, truncated } = await listAll(client, 'timeoff/leave_types', { active: input.activeOnly ?? true });
-  return { leaveTypes: rows.map(leaveTypeView), truncated };
+  return { leaveTypes: rows.map(row => leaveTypeView(row)), truncated };
+}
+
+// ------------------------------------------------------------------------------------------------------ holidays
+
+async function holidays(client: UpstreamClient, input: { from: string; to: string }, filter: Record<string, readonly string[] | undefined>) {
+  checkPeriod(input, 400);
+  const [{ rows, truncated }, locations] = await Promise.all([
+    listAll(client, 'holidays/company_holidays', { start_at: input.from, end_at: input.to, ...filter }),
+    locationNames(client),
+  ]);
+  return { holidays: rows.map(row => holidayView(row, { locations })), truncated };
+}
+
+export async function listHolidays(client: UpstreamClient, input: { from: string; to: string; locationId?: string }) {
+  return holidays(client, input, { 'location_ids[]': input.locationId ? [input.locationId] : undefined });
+}
+
+export async function listMyHolidays(client: UpstreamClient, input: { from: string; to: string }) {
+  const me = await myEmployeeId(client);
+  return holidays(client, input, { 'employee_ids[]': [me] });
 }
 
 // ------------------------------------------------------------------------------------------------------ overview
@@ -123,17 +230,17 @@ export async function headcount(client: UpstreamClient) {
   const byLocation = count('location_id');
   const byEntity = count('legal_entity_id');
   const names = (rows: Row[], field: string) => new Map(rows.map(row => [idOf(row.id) ?? '', text(row[field])]));
-  const locationNames = names(locations.rows, 'name');
-  const entityNames = names(entities.rows, 'legal_name');
+  const locationName = names(locations.rows, 'name');
+  const entityName = names(entities.rows, 'legal_name');
   return {
     activeEmployees: active.length,
     joinedLast30Days: active.filter(row => {
       const start = text(row.seniority_calculation_date) ?? text(row.created_at);
-      return start !== null && start.slice(0, 10) >= new Date(Date.now() - 30 * 86_400_000).toISOString().slice(0, 10);
+      return start !== null && start.slice(0, 10) >= new Date(Date.now() - 30 * DAY_MS).toISOString().slice(0, 10);
     }).length,
     leaving: active.filter(row => row.is_terminating === true).length,
-    byLocation: [...byLocation].map(([id, n]) => ({ id: id || null, name: locationNames.get(id) ?? null, count: n })),
-    byLegalEntity: [...byEntity].map(([id, n]) => ({ id: id || null, name: entityNames.get(id) ?? null, count: n })),
+    byLocation: [...byLocation].map(([id, n]) => ({ id: id || null, name: locationName.get(id) ?? null, count: n })),
+    byLegalEntity: [...byEntity].map(([id, n]) => ({ id: id || null, name: entityName.get(id) ?? null, count: n })),
     byTeam: teams.rows.map(row => ({
       id: idOf(row.id) ?? '',
       name: text(row.name),
@@ -143,43 +250,62 @@ export async function headcount(client: UpstreamClient) {
   };
 }
 
-function weekdaysBetween(from: string, to: string): number {
-  let n = 0;
-  for (let day = new Date(`${from}T00:00:00Z`); day <= new Date(`${to}T00:00:00Z`); day = new Date(day.getTime() + 86_400_000)) {
-    const weekday = day.getUTCDay();
-    if (weekday !== 0 && weekday !== 6) n += 1;
-  }
-  return n;
-}
+/** Fewer people than this are never counted out loud: a small number can point at one person. */
+export const MIN_GROUP = 3;
 
-/** Absence without names or types: how many leaves and people, and the weekdays they cover within the period. */
+/**
+ * Absence without names or types: leaves of types that are not worked time (Factorial's `type_is_workable=false`),
+ * how many people were away, and the working days the approved leaves cover within the period: Monday to Friday, less
+ * the company's holidays in Factorial (for every workplace), a half day as 0.5. Not the company's own work calendar.
+ */
 export async function absenceSummary(client: UpstreamClient, input: { from: string; to: string }) {
-  const { rows, truncated } = await listAll(client, 'timeoff/leaves', {
-    from: input.from,
-    to: input.to,
-    include_pending: true,
-  }, 50);
+  checkPeriod(input, 400);
+  const [leaves, holidayRows] = await Promise.all([
+    listAll(client, 'timeoff/leaves', { from: input.from, to: input.to, include_pending: true, type_is_workable: false }, 50),
+    listAll(client, 'holidays/company_holidays', { start_at: input.from, end_at: input.to }, 10),
+  ]);
+  // A day that is a full holiday at every workplace that has holidays is not a working day for anyone.
+  const holidayDays = new Set<string>();
+  for (const row of holidayRows.rows) {
+    const day = text(row.date)?.slice(0, 10);
+    if (day && !text(row.half_day)) holidayDays.add(day);
+  }
   let approved = 0;
   let pending = 0;
-  let weekdays = 0;
+  let days = 0;
   const people = new Set<string>();
-  for (const row of rows) {
-    const status = row.approved === true ? 'approved' : row.approved === false ? 'rejected' : 'pending';
-    if (status === 'rejected') continue;
-    if (status === 'pending') {
-      pending += 1;
-      continue;
-    }
+  for (const row of leaves.rows) {
+    const status = decisionOf(row);
+    if (status === 'pending') pending += 1;
+    if (status !== 'approved') continue;
+    const start = text(row.start_on)?.slice(0, 10);
+    if (!isValidDay(start)) continue;
     approved += 1;
     const employee = idOf(row.employee_id);
     if (employee) people.add(employee);
-    const start = text(row.start_on)?.slice(0, 10) ?? input.from;
-    const finish = text(row.finish_on)?.slice(0, 10) ?? input.to;
+    const finishText = text(row.finish_on)?.slice(0, 10);
+    const finish = isValidDay(finishText) ? finishText : input.to;
     const from = start > input.from ? start : input.from;
     const to = finish < input.to ? finish : input.to;
-    if (from <= to) weekdays += weekdaysBetween(from, to);
+    if (from > to) continue;
+    const half = text(row.half_day) !== null && start === finish;
+    for (let day = from; day <= to; day = nextDay(day)) {
+      const weekday = new Date(`${day}T00:00:00Z`).getUTCDay();
+      if (weekday === 0 || weekday === 6 || holidayDays.has(day)) continue;
+      days += half ? 0.5 : 1;
+    }
   }
-  return { from: input.from, to: input.to, approvedLeaves: approved, pendingLeaves: pending, peopleWithLeave: people.size, weekdaysAbsent: weekdays, truncated };
+  const small = people.size > 0 && people.size < MIN_GROUP;
+  return {
+    from: input.from,
+    to: input.to,
+    approvedLeaves: small ? null : approved,
+    pendingLeaves: pending,
+    peopleWithLeave: small ? null : people.size,
+    workingDaysAbsent: small ? null : days,
+    holidaysSubtracted: holidayDays.size,
+    truncated: leaves.truncated || holidayRows.truncated,
+  };
 }
 
 // ----------------------------------------------------------------------------------------------------- employees
@@ -188,27 +314,40 @@ export async function listEmployees(
   client: UpstreamClient,
   input: { name?: string; locationId?: string; teamId?: string; includeTerminated?: boolean },
 ) {
-  const { rows, truncated } = await listAll(client, 'employees/employees', {
-    full_text_name: input.name,
-    'location_ids[]': input.locationId ? [input.locationId] : undefined,
-    'team_ids[]': input.teamId ? [input.teamId] : undefined,
-    only_active: input.includeTerminated ? undefined : true,
-  });
-  return { employees: rows.map(employeeView), truncated };
+  const [{ rows, truncated }, locations] = await Promise.all([
+    listAll(client, 'employees/employees', {
+      full_text_name: input.name,
+      'location_ids[]': input.locationId ? [input.locationId] : undefined,
+      'team_ids[]': input.teamId ? [input.teamId] : undefined,
+      only_active: input.includeTerminated ? undefined : true,
+    }),
+    locationNames(client),
+  ]);
+  const listed = new Map<string, string>();
+  for (const row of rows) {
+    const id = idOf(row.id);
+    const name = fullName(row);
+    if (id && name) listed.set(id, name);
+  }
+  // Managers not on the list (another workplace or team) are looked up once.
+  const missing = rows.map(row => idOf(row.manager_id)).filter((id): id is string => id !== null && !listed.has(id));
+  const more = missing.length ? (await employeeNames(client, missing)).byId : new Map<string, string>();
+  const employees = new Map([...listed, ...more]);
+  return { employees: rows.map(row => employeeView(row, { employees, locations })), truncated };
+}
+
+async function oneEmployee(client: UpstreamClient, employeeId: string) {
+  const row = record(await client.get(`${P}/employees/employees/${encodePathParam(employeeId, 'employeeId')}`));
+  const [managers, locations] = await Promise.all([employeeNames(client, [idOf(row.manager_id)]), locationNames(client)]);
+  return employeeView(row, { employees: managers.byId, locations });
 }
 
 export async function getEmployee(client: UpstreamClient, input: { employeeId: string }) {
-  return employeeView(record(await client.get(`${P}/employees/employees/${encodePathParam(input.employeeId, 'employeeId')}`)));
+  return oneEmployee(client, input.employeeId);
 }
 
 export async function getMyProfile(client: UpstreamClient) {
-  const me = await myEmployeeId(client);
-  const own = record(await client.get(`${P}/employees/employees/${encodePathParam(me, 'employeeId')}`));
-  const managerId = idOf(own.manager_id);
-  const manager = managerId
-    ? record(await client.get(`${P}/employees/employees/${encodePathParam(managerId, 'managerId')}`))
-    : undefined;
-  return { ...employeeView(own), managerName: fullName(manager) };
+  return oneEmployee(client, await myEmployeeId(client));
 }
 
 export interface EmployeeUpdate {
@@ -225,7 +364,8 @@ export interface EmployeeUpdate {
 
 /**
  * Change an employee's work details. Only these fields: identity documents, social security number, bank account,
- * home address, personal email and contact are never sent from here.
+ * home address, personal email and contact are never sent from here. The manager and time-off manager decide who is in
+ * a team lead's team, so a person can never change their own record here.
  */
 export async function updateEmployee(client: UpstreamClient, input: EmployeeUpdate) {
   const body: Row = { id: input.employeeId };
@@ -240,6 +380,9 @@ export async function updateEmployee(client: UpstreamClient, input: EmployeeUpda
   if (Object.keys(body).length === 1) throw new RefusedChangeError('no field to change was given');
   if (input.managerId === input.employeeId || input.timeoffManagerId === input.employeeId) {
     throw new RefusedChangeError('an employee cannot be their own manager');
+  }
+  if ((await callerEmployeeId(client)) === input.employeeId) {
+    throw new RefusedChangeError('you cannot change your own employee record here');
   }
   const answer = record(await client.put(`${P}/employees/employees/${encodePathParam(input.employeeId, 'employeeId')}`, body));
   return employeeView(answer);
@@ -272,7 +415,7 @@ function leaveFilter(query: LeaveQuery) {
 }
 
 function keepStatus(rows: Row[], status: LeaveQuery['status']) {
-  const views = rows.map(leaveView);
+  const views = rows.map(row => leaveView(row));
   return status && status !== 'all' ? views.filter(view => view.status === status) : views;
 }
 
@@ -311,6 +454,7 @@ export interface NewLeave {
 }
 
 function leaveBody(employeeId: string, input: NewLeave): Row {
+  if (!isValidDay(input.startOn) || !isValidDay(input.finishOn)) throw new RefusedChangeError('a date is not a real calendar date');
   if (input.finishOn < input.startOn) throw new RefusedChangeError('the last day is before the first day');
   return {
     employee_id: employeeId,
@@ -335,16 +479,24 @@ async function readLeave(client: UpstreamClient, leaveId: string): Promise<Row> 
   return record(await client.get(`${P}/timeoff/leaves/${encodePathParam(leaveId, 'leaveId')}`));
 }
 
+/** Only a leave Factorial says is waiting (`approved` present and null) is decided or deleted. */
+function assertPending(leave: Row): void {
+  const status = decisionOf(leave);
+  if (status === 'approved' || status === 'rejected') throw new RefusedChangeError(`the leave has already been ${status}`);
+  if (status !== 'pending') throw new RefusedChangeError('Factorial did not say the leave is waiting for a decision');
+}
+
 async function decide(client: UpstreamClient, leaveId: string, decision: 'approve' | 'reject', leave: Row) {
-  if (leave.approved === true || leave.approved === false) {
-    throw new RefusedChangeError(`the leave has already been ${leave.approved ? 'approved' : 'rejected'}`);
-  }
+  assertPending(leave);
   const answer = record(await client.post(`${P}/timeoff/leaves/${decision}`, { id: leaveId }));
   return leaveView(Object.keys(answer).length > 0 ? answer : { ...leave, approved: decision === 'approve' });
 }
 
 export async function decideLeave(client: UpstreamClient, input: { leaveId: string }, decision: 'approve' | 'reject') {
-  return decide(client, input.leaveId, decision, await readLeave(client, input.leaveId));
+  const leave = await readLeave(client, input.leaveId);
+  const caller = await callerEmployeeId(client);
+  if (caller !== undefined && idOf(leave.employee_id) === caller) throw new RefusedChangeError('you cannot decide on your own leave');
+  return decide(client, input.leaveId, decision, leave);
 }
 
 export async function decideTeamLeave(client: UpstreamClient, input: { leaveId: string }, decision: 'approve' | 'reject') {
@@ -358,17 +510,24 @@ export async function decideTeamLeave(client: UpstreamClient, input: { leaveId: 
 
 /** Delete a leave that is still waiting for a decision and has not begun; checked right before the delete. */
 async function deletePendingLeave(client: UpstreamClient, leave: Row, leaveId: string) {
-  if (leave.approved === true || leave.approved === false) {
+  const status = decisionOf(leave);
+  if (status !== 'pending') {
     throw new RefusedChangeError('only a leave still waiting for a decision can be deleted; ask in Factorial to cancel a decided leave');
   }
   const start = text(leave.start_on)?.slice(0, 10);
-  if (!start || start <= today()) throw new RefusedChangeError('the leave has already begun');
+  if (!isValidDay(start)) throw new RefusedChangeError('Factorial did not give a start date that can be checked');
+  if (start <= today()) throw new RefusedChangeError('the leave has already begun');
   await client.delete(`${P}/timeoff/leaves/${encodePathParam(leaveId, 'leaveId')}`);
   return { deleted: true, leave: leaveView(leave) };
 }
 
 export async function deleteLeave(client: UpstreamClient, input: { leaveId: string }) {
-  return deletePendingLeave(client, await readLeave(client, input.leaveId), input.leaveId);
+  const leave = await readLeave(client, input.leaveId);
+  const caller = await callerEmployeeId(client);
+  if (caller !== undefined && idOf(leave.employee_id) === caller) {
+    throw new RefusedChangeError('your own leave is withdrawn with cancel_my_leave');
+  }
+  return deletePendingLeave(client, leave, input.leaveId);
 }
 
 export async function cancelMyLeave(client: UpstreamClient, input: { leaveId: string }) {
@@ -380,46 +539,53 @@ export async function cancelMyLeave(client: UpstreamClient, input: { leaveId: st
 
 // ----------------------------------------------------------------------------------------------------- balances
 
-async function allowanceNames(client: UpstreamClient): Promise<Map<string, string>> {
+async function allowances(client: UpstreamClient): Promise<Map<string, AllowanceInfo>> {
   const { rows } = await listAll(client, 'timeoff/allowances', {}, 5);
-  return new Map(
-    rows
-      .map((row): [string, string] => [idOf(row.id) ?? '', text(row.name) ?? ''])
-      .filter(([id, name]) => id !== '' && name !== ''),
-  );
+  const info = new Map<string, AllowanceInfo>();
+  for (const row of rows) {
+    const id = idOf(row.id);
+    if (id === null) continue;
+    const unit = row.allowance_type === 'days' || row.allowance_type === 'hours' ? row.allowance_type : null;
+    info.set(id, { name: text(row.name), unit });
+  }
+  return info;
 }
 
-async function balancesFor(client: UpstreamClient, employees: string[], referenceDate?: string) {
-  if (employees.length === 0) return { balances: [], truncated: false };
-  const [stats, names] = await Promise.all([
-    listAll(client, 'timeoff/allowance_stats', { 'employee_ids[]': employees, reference_date: referenceDate }),
-    allowanceNames(client),
-  ]);
-  return { balances: stats.rows.map(row => balanceView(row, names)), truncated: stats.truncated };
+/** Factorial reads at most 25 employees' balances per request. */
+const BALANCE_CHUNK = 25;
+
+async function balancesFor(client: UpstreamClient, employees: string[] | undefined, referenceDate?: string, withNames = true) {
+  if (employees !== undefined && employees.length === 0) return { balances: [], truncated: false };
+  const rows: Row[] = [];
+  let truncated = false;
+  const chunks = employees === undefined ? [undefined] : Array.from({ length: Math.ceil(employees.length / BALANCE_CHUNK) }, (_, i) => employees.slice(i * BALANCE_CHUNK, (i + 1) * BALANCE_CHUNK));
+  const info = await allowances(client);
+  for (const chunk of chunks) {
+    const stats = await listAll(client, 'timeoff/allowance_stats', { 'employee_ids[]': chunk, reference_date: referenceDate });
+    rows.push(...stats.rows);
+    truncated ||= stats.truncated;
+  }
+  const names = withNames ? await namesFor(client, rows) : {};
+  return { balances: rows.map(row => balanceView(row, info, names)), truncated };
 }
 
 export async function listBalances(client: UpstreamClient, input: { employeeId?: string; referenceDate?: string }) {
-  if (input.employeeId === undefined) {
-    const [stats, names] = await Promise.all([
-      listAll(client, 'timeoff/allowance_stats', { reference_date: input.referenceDate }),
-      allowanceNames(client),
-    ]);
-    return { balances: stats.rows.map(row => balanceView(row, names)), truncated: stats.truncated };
-  }
-  return balancesFor(client, [input.employeeId], input.referenceDate);
+  return balancesFor(client, input.employeeId === undefined ? undefined : [input.employeeId], input.referenceDate);
 }
 
 export async function listMyBalances(client: UpstreamClient, input: { referenceDate?: string }) {
   const me = await myEmployeeId(client);
-  const answer = await balancesFor(client, [me], input.referenceDate);
+  const answer = await balancesFor(client, [me], input.referenceDate, false);
   return { ...answer, balances: answer.balances.filter(row => row.employeeId === me) };
 }
 
 export async function listTeamBalances(client: UpstreamClient, input: { referenceDate?: string }) {
   const team = await myTeam(client);
-  const answer = await balancesFor(client, ids(team.members), input.referenceDate);
+  const answer = await balancesFor(client, ids(team.members), input.referenceDate, false);
   return {
-    balances: answer.balances.filter(row => row.employeeId !== null && team.members.has(row.employeeId)),
+    balances: answer.balances
+      .filter(row => row.employeeId !== null && team.members.has(row.employeeId))
+      .map(row => ({ ...row, employeeName: fullName(team.employees.get(row.employeeId ?? '')) })),
     truncated: answer.truncated || team.truncated,
   };
 }
@@ -432,19 +598,23 @@ interface Period {
 }
 
 function checkPeriod(period: Period, maxDays: number) {
+  if (!isValidDay(period.from) || !isValidDay(period.to)) throw new RefusedChangeError('a date is not a real calendar date');
   if (period.to < period.from) throw new RefusedChangeError('the period ends before it begins');
-  const days = (Date.parse(`${period.to}T00:00:00Z`) - Date.parse(`${period.from}T00:00:00Z`)) / 86_400_000;
+  const days = (Date.parse(`${period.to}T00:00:00Z`) - Date.parse(`${period.from}T00:00:00Z`)) / DAY_MS;
   if (days > maxDays) throw new Error(`The period may be at most ${maxDays} days; split it into shorter periods.`);
 }
 
-async function clockRecords(client: UpstreamClient, employees: string[] | undefined, period: Period) {
+async function clockRecords(client: UpstreamClient, employees: string[] | undefined, period: Period, names?: Map<string, Row>) {
   checkPeriod(period, 93);
   const { rows, truncated } = await listAll(client, 'attendance/shifts', {
     start_on: period.from,
     end_on: period.to,
     'employee_ids[]': employees,
   });
-  return { records: rows.map(clockRecordView), truncated };
+  const known: Names = names
+    ? { employees: new Map([...names].map(([id, row]) => [id, fullName(row) ?? ''])) }
+    : await namesFor(client, rows);
+  return { records: rows.map(row => clockRecordView(row, known)), truncated };
 }
 
 export async function listClockRecords(client: UpstreamClient, input: Period & { employeeId?: string }) {
@@ -453,7 +623,7 @@ export async function listClockRecords(client: UpstreamClient, input: Period & {
 
 export async function listMyClockRecords(client: UpstreamClient, input: Period) {
   const me = await myEmployeeId(client);
-  const answer = await clockRecords(client, [me], input);
+  const answer = await clockRecords(client, [me], input, new Map());
   return { ...answer, records: answer.records.filter(row => row.employeeId === me) };
 }
 
@@ -462,7 +632,7 @@ export async function listTeamClockRecords(client: UpstreamClient, input: Period
   if (input.employeeId !== undefined && !team.members.has(input.employeeId)) throw new NotInTeamError();
   const wanted = input.employeeId !== undefined ? [input.employeeId] : ids(team.members);
   if (wanted.length === 0) return { records: [], truncated: false };
-  const answer = await clockRecords(client, wanted, input);
+  const answer = await clockRecords(client, wanted, input, team.employees);
   return {
     records: answer.records.filter(row => row.employeeId !== null && team.members.has(row.employeeId)),
     truncated: answer.truncated || team.truncated,
@@ -490,12 +660,17 @@ async function workedTime(client: UpstreamClient, employees: string[] | undefine
     if (day && tracked > 0) total.days.add(day.slice(0, 10));
     totals.set(employee, total);
   }
+  const known = names
+    ? new Map([...names].map(([id, row]) => [id, fullName(row) ?? '']))
+    : totals.size
+      ? (await employeeNames(client, totals.keys())).byId
+      : new Map<string, string>();
   return {
     from: period.from,
     to: period.to,
     employees: [...totals].map(([employeeId, total]) => ({
       employeeId,
-      employeeName: names ? fullName(names.get(employeeId)) : null,
+      employeeName: known.get(employeeId) || null,
       trackedMinutes: total.trackedMinutes,
       pendingMinutes: total.pendingMinutes,
       daysWorked: total.days.size,
@@ -523,7 +698,7 @@ export async function teamWorkedTime(client: UpstreamClient, input: Period) {
 export async function myClockStatus(client: UpstreamClient) {
   const me = await myEmployeeId(client);
   const { rows } = await listAll(client, 'attendance/open_shifts', { 'employee_ids[]': [me] }, 1);
-  const open = rows.filter(row => idOf(row.employee_id) === me).map(clockRecordView);
+  const open = rows.filter(row => idOf(row.employee_id) === me).map(row => clockRecordView(row));
   return { clockedIn: open.length > 0, openRecords: open };
 }
 
@@ -549,8 +724,18 @@ export interface NewClockRecord {
   locationType?: LocationType;
 }
 
+function checkTimes(clockIn: string | undefined, clockOut: string | undefined) {
+  const start = clockIn === undefined ? undefined : momentOf(clockIn);
+  const end = clockOut === undefined ? undefined : momentOf(clockOut);
+  if ((clockIn !== undefined && start === undefined) || (clockOut !== undefined && end === undefined)) {
+    throw new RefusedChangeError('a time is not a time that can be read');
+  }
+  if (start !== undefined && end !== undefined && end <= start) throw new RefusedChangeError('the clock-out time is not after the clock-in time');
+}
+
 function clockBody(employeeId: string, input: NewClockRecord): Row {
-  if (Date.parse(input.clockOut) <= Date.parse(input.clockIn)) throw new RefusedChangeError('the clock-out time is not after the clock-in time');
+  if (!isValidDay(input.date)) throw new RefusedChangeError('a date is not a real calendar date');
+  checkTimes(input.clockIn, input.clockOut);
   return {
     employee_id: employeeId,
     date: input.date,
@@ -565,11 +750,6 @@ export async function createClockRecord(client: UpstreamClient, input: NewClockR
   return clockRecordView(record(await client.post(`${P}/attendance/shifts`, clockBody(input.employeeId, input))));
 }
 
-export async function createMyClockRecord(client: UpstreamClient, input: NewClockRecord) {
-  const me = await myEmployeeId(client);
-  return clockRecordView(record(await client.post(`${P}/attendance/shifts`, clockBody(me, input))));
-}
-
 export interface ClockRecordChange {
   recordId: string;
   clockIn?: string;
@@ -577,44 +757,190 @@ export interface ClockRecordChange {
   observations?: string;
 }
 
-function clockChangeBody(input: ClockRecordChange): Row {
+export async function updateClockRecord(client: UpstreamClient, input: ClockRecordChange) {
   const body: Row = { id: input.recordId };
   if (input.clockIn !== undefined) body.clock_in = input.clockIn;
   if (input.clockOut !== undefined) body.clock_out = input.clockOut;
   if (input.observations !== undefined) body.observations = input.observations;
   if (Object.keys(body).length === 1) throw new RefusedChangeError('no field to change was given');
-  return body;
-}
-
-async function readClockRecord(client: UpstreamClient, recordId: string): Promise<Row> {
-  return record(await client.get(`${P}/attendance/shifts/${encodePathParam(recordId, 'recordId')}`));
-}
-
-export async function updateClockRecord(client: UpstreamClient, input: ClockRecordChange) {
-  const body = clockChangeBody(input);
+  checkTimes(input.clockIn, input.clockOut);
   return clockRecordView(record(await client.put(`${P}/attendance/shifts/${encodePathParam(input.recordId, 'recordId')}`, body)));
 }
 
-export async function updateMyClockRecord(client: UpstreamClient, input: ClockRecordChange) {
-  const body = clockChangeBody(input);
+// --------------------------------------------------------------- requests to change the time register (self, team)
+
+/**
+ * The person's own change to the time register goes as a request (attendance/edit_timesheet_requests), which their
+ * approver decides on in Factorial, as when the person asks in the app. It never writes the register directly.
+ */
+export async function requestMyClockRecord(client: UpstreamClient, input: NewClockRecord & { reason?: string }) {
   const me = await myEmployeeId(client);
-  if (idOf((await readClockRecord(client, input.recordId)).employee_id) !== me) {
-    throw new RefusedChangeError('that clock record is not yours');
+  if (!isValidDay(input.date)) throw new RefusedChangeError('a date is not a real calendar date');
+  checkTimes(input.clockIn, input.clockOut);
+  const body: Row = {
+    employee_id: me,
+    request_type: 'create_shift',
+    date: input.date,
+    clock_in: input.clockIn,
+    clock_out: input.clockOut,
+    workable: true,
+    ...(input.locationType ? { location_type: input.locationType } : {}),
+    ...(input.observations ? { observations: input.observations } : {}),
+    ...(input.reason ? { reason: input.reason } : {}),
+  };
+  return clockRequestView(record(await client.post(`${P}/attendance/edit_timesheet_requests`, body)));
+}
+
+export async function requestMyClockCorrection(client: UpstreamClient, input: ClockRecordChange & { reason?: string }) {
+  if (input.clockIn === undefined && input.clockOut === undefined && input.observations === undefined) {
+    throw new RefusedChangeError('no field to change was given');
   }
-  return clockRecordView(record(await client.put(`${P}/attendance/shifts/${encodePathParam(input.recordId, 'recordId')}`, body)));
+  checkTimes(input.clockIn, input.clockOut);
+  const me = await myEmployeeId(client);
+  const current = record(await client.get(`${P}/attendance/shifts/${encodePathParam(input.recordId, 'recordId')}`));
+  if (idOf(current.employee_id) !== me) throw new RefusedChangeError('that clock record is not yours');
+  const body: Row = {
+    employee_id: me,
+    request_type: 'update_shift',
+    attendance_shift_id: input.recordId,
+    ...(input.clockIn !== undefined ? { clock_in: input.clockIn } : {}),
+    ...(input.clockOut !== undefined ? { clock_out: input.clockOut } : {}),
+    ...(input.observations !== undefined ? { observations: input.observations } : {}),
+    ...(input.reason ? { reason: input.reason } : {}),
+  };
+  return clockRequestView(record(await client.post(`${P}/attendance/edit_timesheet_requests`, body)));
+}
+
+async function clockRequests(client: UpstreamClient, employees: string[], input: { from?: string; to?: string; pendingOnly?: boolean }) {
+  if (input.from !== undefined && !isValidDay(input.from)) throw new RefusedChangeError('a date is not a real calendar date');
+  if (input.to !== undefined && !isValidDay(input.to)) throw new RefusedChangeError('a date is not a real calendar date');
+  return listAll(client, 'attendance/edit_timesheet_requests', {
+    'employee_ids[]': employees,
+    start_on: input.from,
+    end_on: input.to,
+    pending: input.pendingOnly ? true : undefined,
+  });
+}
+
+export async function listMyClockRequests(client: UpstreamClient, input: { from?: string; to?: string; pendingOnly?: boolean }) {
+  const me = await myEmployeeId(client);
+  const { rows, truncated } = await clockRequests(client, [me], input);
+  return { requests: rows.filter(row => idOf(row.employee_id) === me).map(row => clockRequestView(row)), truncated };
+}
+
+export async function listTeamClockRequests(client: UpstreamClient, input: { from?: string; to?: string; pendingOnly?: boolean }) {
+  const team = await myTeam(client);
+  const wanted = ids(team.members);
+  if (wanted.length === 0) return { requests: [], truncated: false };
+  const { rows, truncated } = await clockRequests(client, wanted, input);
+  const names = new Map([...team.employees].map(([id, row]) => [id, fullName(row) ?? '']));
+  return {
+    requests: rows
+      .filter(row => {
+        const id = idOf(row.employee_id);
+        return id !== null && team.members.has(id);
+      })
+      .map(row => clockRequestView(row, { employees: names })),
+    truncated: truncated || team.truncated,
+  };
+}
+
+// ----------------------------------------------------------------------------------------------------- overtime
+
+interface OvertimeQuery {
+  from?: string;
+  to?: string;
+  status?: 'pending' | 'approved' | 'rejected';
+}
+
+async function overtime(client: UpstreamClient, employees: string[] | undefined, input: OvertimeQuery) {
+  if (input.from !== undefined && !isValidDay(input.from)) throw new RefusedChangeError('a date is not a real calendar date');
+  if (input.to !== undefined && !isValidDay(input.to)) throw new RefusedChangeError('a date is not a real calendar date');
+  return listAll(client, 'attendance/overtime_requests', {
+    'employee_ids[]': employees,
+    start_on: input.from,
+    end_on: input.to,
+    status: input.status,
+  });
+}
+
+export async function listOvertimeRequests(client: UpstreamClient, input: OvertimeQuery & { employeeId?: string }) {
+  const { rows, truncated } = await overtime(client, input.employeeId ? [input.employeeId] : undefined, input);
+  const names = await namesFor(client, rows);
+  return { requests: rows.map(row => overtimeView(row, names)), truncated };
+}
+
+export async function listTeamOvertimeRequests(client: UpstreamClient, input: OvertimeQuery) {
+  const team = await myTeam(client);
+  const wanted = ids(team.members);
+  if (wanted.length === 0) return { requests: [], truncated: false };
+  const { rows, truncated } = await overtime(client, wanted, input);
+  const names = new Map([...team.employees].map(([id, row]) => [id, fullName(row) ?? '']));
+  return {
+    requests: rows
+      .filter(row => {
+        const id = idOf(row.employee_id);
+        return id !== null && team.members.has(id);
+      })
+      .map(row => overtimeView(row, { employees: names })),
+    truncated: truncated || team.truncated,
+  };
+}
+
+async function readOvertime(client: UpstreamClient, requestId: string): Promise<Row> {
+  return record(await client.get(`${P}/attendance/overtime_requests/${encodePathParam(requestId, 'requestId')}`));
+}
+
+async function decideOvertimeRow(client: UpstreamClient, requestId: string, request: Row, decision: 'approve' | 'reject', reason?: string) {
+  const status = text(request.status);
+  if (status === 'approved' || status === 'rejected') throw new RefusedChangeError(`the overtime request has already been ${status}`);
+  if (status !== 'pending') throw new RefusedChangeError('Factorial did not say the overtime request is waiting for a decision');
+  const body: Row = { id: requestId, ...(reason ? { reason } : {}) };
+  const answer = record(await client.post(`${P}/attendance/overtime_requests/${decision}`, body));
+  return overtimeView(Object.keys(answer).length > 0 ? answer : { ...request, status: decision === 'approve' ? 'approved' : 'rejected' });
+}
+
+export async function decideOvertime(client: UpstreamClient, input: { requestId: string; reason?: string }, decision: 'approve' | 'reject') {
+  const request = await readOvertime(client, input.requestId);
+  const caller = await callerEmployeeId(client);
+  if (caller !== undefined && idOf(request.employee_id) === caller) throw new RefusedChangeError('you cannot decide on your own overtime');
+  return decideOvertimeRow(client, input.requestId, request, decision, input.reason);
+}
+
+export async function decideTeamOvertime(client: UpstreamClient, input: { requestId: string; reason?: string }, decision: 'approve' | 'reject') {
+  const team = await myTeam(client);
+  const request = await readOvertime(client, input.requestId);
+  const employee = idOf(request.employee_id);
+  if (employee === team.me) throw new RefusedChangeError('you cannot decide on your own overtime');
+  if (employee === null || !team.members.has(employee)) throw new NotInTeamError();
+  return decideOvertimeRow(client, input.requestId, request, decision, input.reason);
+}
+
+export async function requestMyOvertime(client: UpstreamClient, input: { date: string; hours: string; description?: string }) {
+  if (!isValidDay(input.date)) throw new RefusedChangeError('a date is not a real calendar date');
+  const hours = Number(input.hours);
+  if (!Number.isFinite(hours) || hours <= 0 || hours > 24) throw new RefusedChangeError('the hours must be more than 0 and at most 24');
+  const me = await myEmployeeId(client);
+  const body: Row = { employee_id: me, author_id: me, date: input.date, hours_amount: hours, ...(input.description ? { description: input.description } : {}) };
+  return overtimeView(record(await client.post(`${P}/attendance/overtime_requests`, body)));
 }
 
 // --------------------------------------------------------------------------------------- planned shifts (rota)
 
-async function plannedShifts(client: UpstreamClient, employees: string[] | undefined, period: Period, locationId?: string) {
+async function plannedShifts(client: UpstreamClient, employees: string[] | undefined, period: Period, locationId?: string, names?: Map<string, Row>) {
   checkPeriod(period, 93);
+  // Factorial reads both as calendar days: start_at keeps shifts that end on or after it, end_at those that start before
+  // it, so the day after `to` takes in the shifts of the last day.
   const { rows, truncated } = await listAll(client, 'shift_management/shifts', {
     start_at: period.from,
-    end_at: period.to,
+    end_at: nextDay(period.to),
     'employee_ids[]': employees,
     'location_ids[]': locationId ? [locationId] : undefined,
   });
-  return { shifts: rows.map(plannedShiftView), truncated };
+  const known: Names = names
+    ? { employees: new Map([...names].map(([id, row]) => [id, fullName(row) ?? ''])) }
+    : await namesFor(client, rows);
+  return { shifts: rows.map(row => plannedShiftView(row, known)), truncated };
 }
 
 export async function listPlannedShifts(client: UpstreamClient, input: Period & { employeeId?: string; locationId?: string }) {
@@ -623,7 +949,7 @@ export async function listPlannedShifts(client: UpstreamClient, input: Period & 
 
 export async function listMyPlannedShifts(client: UpstreamClient, input: Period) {
   const me = await myEmployeeId(client);
-  const answer = await plannedShifts(client, [me], input);
+  const answer = await plannedShifts(client, [me], input, undefined, new Map());
   return { ...answer, shifts: answer.shifts.filter(row => row.employeeId === me) };
 }
 
@@ -631,7 +957,7 @@ export async function listTeamPlannedShifts(client: UpstreamClient, input: Perio
   const team = await myTeam(client);
   const wanted = ids(team.members);
   if (wanted.length === 0) return { shifts: [], truncated: false };
-  const answer = await plannedShifts(client, wanted, input);
+  const answer = await plannedShifts(client, wanted, input, undefined, team.employees);
   return {
     shifts: answer.shifts.filter(row => row.employeeId !== null && team.members.has(row.employeeId)),
     truncated: answer.truncated || team.truncated,
@@ -648,8 +974,17 @@ export interface NewPlannedShift {
   notes?: string;
 }
 
+function shiftTimesProblem(input: { startAt: string; endAt: string }): string | undefined {
+  const start = momentOf(input.startAt);
+  const end = momentOf(input.endAt);
+  if (start === undefined || end === undefined) return 'a time is not a time that can be read';
+  if (end <= start) return 'the shift does not end after it starts';
+  return undefined;
+}
+
 function plannedShiftBody(companyId: string, input: NewPlannedShift): Row {
-  if (Date.parse(input.endAt) <= Date.parse(input.startAt)) throw new RefusedChangeError('the shift does not end after it starts');
+  const problem = shiftTimesProblem(input);
+  if (problem) throw new RefusedChangeError(problem);
   return {
     company_id: companyId,
     employee_id: input.employeeId,
@@ -679,7 +1014,7 @@ const refusedPerson = (error: unknown): boolean => error instanceof ActAsRefused
 export async function createPlannedShifts(client: UpstreamClient, input: { items: NewPlannedShift[] }): Promise<BatchOutcome> {
   const company = await companyId(client);
   return runBatch(input.items, {
-    check: item => (Date.parse(item.endAt) <= Date.parse(item.startAt) ? 'the shift does not end after it starts' : undefined),
+    check: item => shiftTimesProblem(item),
     sendOne: item => rowWrite(client.post(`${P}/shift_management/shifts`, plannedShiftBody(company, item))).then(answer => plannedShiftView(record(answer))),
     describeError,
     notSent: refusedPerson,
@@ -699,8 +1034,9 @@ async function deleteFuturePlannedShift(client: UpstreamClient, shiftId: string,
     const employee = idOf(shift.employee_id);
     if (employee === null || !allowed.has(employee)) throw new NotInTeamError();
   }
-  const start = text(shift.start_at);
-  if (!start || Date.parse(start) <= Date.now()) throw new RefusedChangeError('the shift has already begun');
+  const start = momentOf(shift.start_at);
+  if (start === undefined) throw new RefusedChangeError('Factorial did not give a start time that can be checked');
+  if (start <= Date.now()) throw new RefusedChangeError('the shift has already begun');
   await client.delete(`${P}/shift_management/shifts/${encodePathParam(shiftId, 'shiftId')}`);
   return { deleted: true, shift: plannedShiftView(shift) };
 }
@@ -716,24 +1052,34 @@ export async function deleteTeamPlannedShift(client: UpstreamClient, input: { sh
 
 // ------------------------------------------------------------------------------------------------ documents, tasks
 
-export async function listDocuments(client: UpstreamClient, input: { employeeId?: string; folderId?: string }) {
+type SignatureStatus = 'pending' | 'partially_signed' | 'declined' | 'completed' | 'bounced_email' | 'cancelled' | 'error' | 'expired';
+
+export async function listDocuments(client: UpstreamClient, input: { employeeId?: string; folderId?: string; signatureStatus?: SignatureStatus }) {
   const { rows, truncated } = await listAll(client, 'documents/documents', {
     'employee_ids[]': input.employeeId ? [input.employeeId] : undefined,
     folder_id: input.folderId,
   });
-  return { documents: rows.map(documentView), truncated };
+  const kept = input.signatureStatus ? rows.filter(row => row.signature_status === input.signatureStatus) : rows;
+  if (kept.length === 0) return { documents: [], truncated };
+  const needSignees = kept.some(row => Array.isArray(row.signees) && row.signees.length > 0);
+  const [owners, signees] = await Promise.all([
+    employeeNames(client, kept.map(row => idOf(row.employee_id))),
+    needSignees ? allEmployeeNames(client) : Promise.resolve(new Map<string, string>()),
+  ]);
+  return { documents: kept.map(row => documentView(row, { employees: owners.byId }, signees)), truncated };
 }
 
 export async function listMyDocuments(client: UpstreamClient) {
   const me = await myEmployeeId(client);
   const { rows, truncated } = await listAll(client, 'documents/documents', { 'employee_ids[]': [me] });
-  return { documents: rows.map(documentView).filter(row => row.employeeId === me), truncated };
+  // The person's own documents: no names of others are looked up (signees stay by access id only).
+  return { documents: rows.map(row => documentView(row)).filter(row => row.employeeId === me), truncated };
 }
 
 export async function listMyTasks(client: UpstreamClient, input: { status?: 'todo' | 'in_progress' | 'done' | 'discarded' }) {
   const me = await myEmployeeId(client);
   const { rows, truncated } = await listAll(client, 'tasks/tasks', { assignee_id: me, task_status: input.status });
-  return { tasks: rows.map(taskView).filter(task => task.assigneeIds.includes(me)), truncated };
+  return { tasks: rows.map(row => taskView(row)).filter(task => task.assigneeIds.includes(me)), truncated };
 }
 
 export async function createMyTask(client: UpstreamClient, input: { name: string; content?: string; dueOn?: string }) {
@@ -763,33 +1109,56 @@ export async function createTask(
 
 // ----------------------------------------------------------------------------------------------------- expenses
 
-export async function listExpenses(client: UpstreamClient, input: Period & { employeeId?: string }) {
+type ExpenseStatus = 'pending' | 'changes_requested' | 'approved' | 'paid' | 'rejected' | 'reversed' | 'draft' | 'in_payroll' | 'sent_to_pay';
+
+export async function listExpenses(client: UpstreamClient, input: Period & { employeeId?: string; status?: ExpenseStatus }) {
   checkPeriod(input, 370);
+  // Factorial's `to` is exclusive; the day after takes in the last day.
   const { rows, truncated } = await listAll(client, 'expenses/expenses', {
     from: input.from,
-    to: input.to,
+    to: nextDay(input.to),
     'employee_ids[]': input.employeeId ? [input.employeeId] : undefined,
   });
-  return { expenses: rows.map(expenseView), truncated };
+  const kept = input.status ? rows.filter(row => row.status === input.status) : rows;
+  const names = await namesFor(client, kept);
+  return { expenses: kept.map(row => expenseView(row, names)), truncated };
 }
 
 // --------------------------------------------------------------------------------------------------- recruiting
 
 export async function listJobPostings(client: UpstreamClient, input: { status?: string }) {
-  const { rows, truncated } = await listAll(client, 'ats/job_postings', { status: input.status });
+  const [{ rows, truncated }, phases] = await Promise.all([
+    listAll(client, 'ats/job_postings', { status: input.status }),
+    listAll(client, 'ats/application_phases'),
+  ]);
+  const counts = new Map<string, { all: number; active: number }>();
+  for (const phase of phases.rows) {
+    const posting = idOf(phase.ats_job_posting_id);
+    if (posting === null) continue;
+    const count = counts.get(posting) ?? { all: 0, active: 0 };
+    count.all += typeof phase.applications_count === 'number' ? phase.applications_count : 0;
+    count.active += typeof phase.active_applications_count === 'number' ? phase.active_applications_count : 0;
+    counts.set(posting, count);
+  }
   return {
-    jobPostings: rows.map(row => ({
-      id: idOf(row.id) ?? '',
-      title: text(row.title),
-      status: text(row.status),
-      teamId: idOf(row.team_id),
-      locationId: idOf(row.location_id),
-      contractType: text(row.contract_type),
-      remote: typeof row.remote === 'boolean' ? row.remote : null,
-      publishedAt: text(row.published_at),
-      url: text(row.url),
-    })),
-    truncated,
+    jobPostings: rows.map(row => {
+      const id = idOf(row.id) ?? '';
+      const count = phases.truncated ? undefined : counts.get(id);
+      return {
+        id,
+        title: text(row.title),
+        status: text(row.status),
+        teamId: idOf(row.team_id),
+        locationId: idOf(row.location_id),
+        contractType: text(row.contract_type),
+        remote: typeof row.remote === 'boolean' ? row.remote : null,
+        publishedAt: text(row.published_at),
+        url: text(row.url),
+        applications: count ? count.all : null,
+        activeApplications: count ? count.active : null,
+      };
+    }),
+    truncated: truncated || phases.truncated,
   };
 }
 

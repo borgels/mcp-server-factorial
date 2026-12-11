@@ -4,7 +4,7 @@
 
 First version, built on borgels/mcp-server-template 0.8.1 against Factorial's public API version 2026-10-01.
 
-- 54 tools for everyday HR work: the company's structure, head count and absence without names, employees (work
+- Tools for everyday HR work: the company's structure, head count and absence without names, employees (work
   details only), time off (list, register, request, approve, reject, delete while pending), time-off balances, the time
   register (clock in and out, records, corrections, worked time per employee), the shift plan (list, plan, plan in
   batch, remove before it begins), documents (names only), tasks, expenses (read only) and recruitment (job postings,
@@ -18,3 +18,25 @@ First version, built on borgels/mcp-server-template 0.8.1 against Factorial's pu
 - Authentication with an OAuth company token from Factorial ID (`Authorization: Bearer`), sent only to Factorial's own
   hosts. The embedding host renews the token.
 - No tool approves, pays or reimburses an expense, runs payroll, terminates an employee or deletes a clock record.
+
+After the security and value reviews of the first pull request:
+
+- The person is found by the company communications email only (never the login email, which can be private), by a
+  complete lookup, and only when Factorial says they are active. A team that cannot be read in full refuses the call. A
+  list Factorial says has more pages but gives no new cursor for is reported as cut short.
+- A leave or overtime request is decided or deleted only when Factorial says it is pending; dates and times are
+  checked to be real before the "not begun" checks. When the host gives the person, a company-wide change about the
+  person themselves (their own leave, overtime or employee record) is refused.
+- The gateway sends the token only to `https://api.factorialhr.com` or `https://api.eu2.demo.factorial.dev` (exact
+  host, https, default port); custom hosts and loopback are for the standalone server only. The standalone server
+  redacts successful results too and withholds one that still holds the token.
+- The person's own additions and corrections to the time register go as timesheet edit requests
+  (`request_my_clock_record`, `request_my_clock_correction`, `list_my_clock_requests`, and `list_team_clock_requests`
+  for team leads); `create_my_clock_record` and `update_my_clock_record` are gone.
+- New: overtime requests (list, approve, reject, for HR and for the team; `request_my_overtime`), company holidays
+  (`list_holidays`, `list_my_holidays`).
+- Expenses: amounts from cents, the category's name, the reimbursable amount, and a status filter. Absence summary:
+  non-worked leave types only, working days less company holidays, half days as 0.5, and no counts below 3 people.
+  Balances: unit, period, carry-over and its expiry, scheduled. Lists name the employees; employees name their manager
+  and workplace; leaves say when they were asked for; documents give their signees and filter on signature status; job
+  postings count their applications; the shift plan takes in the last day of the period.

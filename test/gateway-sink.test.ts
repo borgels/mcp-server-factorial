@@ -28,8 +28,8 @@ function leaked(key: string, outputs: unknown[]): string[] {
 
 const upstream: typeof fetch = async input => {
   const path = (String(input).split('?')[0] ?? '').slice(BASE.length);
-  if (path === '/items/i1') return json({ id: 'i1', name: 'Item one', status: 'open', riskLevel: 'low' });
-  if (path === '/items') return json({ id: 'i2', name: 'n' }, 201);
+  if (path === `${API}/employees/employees/i1`) return json({ id: 'i1', full_name: 'Ximena Quorvath', email: 'xq@ejemplo.test', active: true });
+  if (path === `${API}/tasks/tasks`) return json({ id: 'i2', name: 'Revisar contrato Vbnq', status: 'todo', assignee_ids: ['1'] }, 201);
   return json({ message: 'no stub' }, 404);
 };
 
@@ -96,7 +96,8 @@ describe('the sink check', () => {
   it('holds for keys spliced from the outputs of a normal session', async () => {
     const base = await outputs('Zq7pX2vK9mWb4TnR8yLc3HdJ6fGs1QeU');
     expect(base.refused).toBeUndefined();
-    const texts = [...base.outputs, ...base.results].flatMap(output => visibleTexts(output)).filter(text => text.length >= 6);
+    const fromOutputs = base.outputs.flatMap(output => visibleTexts(output)).filter(text => text.length >= 6);
+    const fromResults = base.results.flatMap(output => visibleTexts(output)).filter(text => text.length >= 6);
     let seed = 7;
     const random = (n: number) => {
       seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648;
@@ -105,6 +106,8 @@ describe('the sink check', () => {
     const filler = (n: number) => Array.from({ length: n }, () => String.fromCharCode(0x30 + random(43))).join('');
     let admitted = 0;
     for (let round = 0; round < 60; round += 1) {
+      // Every other round from the results: the tool list is long, and a piece of it is refused at once.
+      const texts = round % 2 === 0 ? fromResults : fromOutputs;
       const text = texts[random(texts.length)]!;
       const start = random(text.length - 5);
       const window = text.slice(start, start + 6);
@@ -184,17 +187,18 @@ describe('round 8', () => {
   });
 
   it('quotes no configured address in network, timeout or redirect errors', async () => {
-    const ADDRESS = 'https://api.vendor-name.invalid/v1';
+    // The gateway pins Factorial's own host; the standalone client is where another address can be set (for mocks).
+    const ADDRESS = 'https://api.factorialhr.com';
     for (const fetchImpl of [
       async () => {
         throw new TypeError('fetch failed', { cause: Object.assign(new Error('x'), { code: 'ENOTFOUND' }) });
       },
       async () => new Response(null, { status: 302, headers: { location: 'https://elsewhere.invalid/' } }),
     ] as Array<typeof fetch>) {
-      const gw = createFactorialGateway({ accessToken: PLAIN, baseUrl: ADDRESS, allowCustomBaseUrl: true, maxAttempts: 1, fetchImpl });
+      const gw = createFactorialGateway({ accessToken: PLAIN, baseUrl: ADDRESS, maxAttempts: 1, fetchImpl });
       const result = await gw.callTool('get_employee', { employeeId: 'x' });
       expect(result.isError).toBe(true);
-      expect(JSON.stringify(result)).not.toContain('vendor-name');
+      expect(JSON.stringify(result)).not.toContain('factorialhr.com');
     }
   });
 });

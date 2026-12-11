@@ -42,7 +42,10 @@ describe('a withheld batch', () => {
   });
 
   it('keeps the plain text for any other tool', async () => {
-    const { gw } = gateway({ [`GET ${API}/timeoff/leaves`]: { body: { data: [], meta: { has_next_page: false } } } });
+    const { gw } = gateway({
+      [`GET ${API}/timeoff/leaves`]: { body: { data: [], meta: { has_next_page: false } } },
+      [`GET ${API}/holidays/company_holidays`]: { body: { data: [], meta: { has_next_page: false } } },
+    });
     const result = await gw.callTool('absence_summary', { from: '2030-01-01', to: '2030-01-31' });
     expect(texts(result)[0]).toContain('Withheld');
     expect(texts(result)[0]).not.toContain('batch');

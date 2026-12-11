@@ -9,23 +9,27 @@ import {
 import { assertAuditLogWritable, auditTarget, newRequestId, writeAuditEvent } from '../factorial/audit.js';
 import { readOnlyClient, type UpstreamClient } from '../factorial/client.js';
 import type { ActAs } from '../act-as.js';
-import { formatUnknownError, type SecretRedactor } from '../errors.js';
+import { formatUnknownError, redactDeep, type SecretRedactor } from '../errors.js';
+import { withheldBatchResult, withheldResult } from '../fallbacks.js';
+import { leaksSecret } from '../key-admission.js';
 import type { FunctionId } from '../functions.js';
 import { batchChangedNothing, batchItems, batchOutputShape, batchSummary, type BatchOutcome } from '../batch.js';
 import { API_PREFIX } from '../factorial/client.js';
 import {
-  absenceSummary, cancelMyLeave, checkConnection, clockMe, createClockRecord, createLeave, createMyClockRecord,
-  createMyTask, createPlannedShift, createPlannedShifts, createTask, createTeamPlannedShift, decideLeave,
+  absenceSummary, cancelMyLeave, checkConnection, clockMe, createClockRecord, createLeave,
+  createMyTask, decideOvertime, decideTeamOvertime, listHolidays, listMyClockRequests, listMyHolidays,
+  listOvertimeRequests, listTeamClockRequests, listTeamOvertimeRequests, requestMyClockCorrection, requestMyClockRecord,
+  requestMyOvertime, createPlannedShift, createPlannedShifts, createTask, createTeamPlannedShift, decideLeave,
   decideTeamLeave, deleteLeave, deletePlannedShift, deleteTeamPlannedShift, getEmployee, getMyProfile, headcount,
   listApplications, listBalances, listClockRecords, listDocuments, listEmployees, listExpenses, listJobPostings,
   listLeaves, listLeaveTypes, listMyBalances, listMyClockRecords, listMyDocuments, listMyLeaves, listMyPlannedShifts,
   listMyTasks, listMyTeam, listOrgUnits, listPlannedShifts, listTeamBalances, listTeamClockRecords, listTeamLeaves,
   listTeamPlannedShifts, moveApplication, myClockStatus, requestMyLeave, setMyTaskStatus, teamWorkedTime,
-  updateClockRecord, updateEmployee, updateMyClockRecord, workedTimeSummary,
+  updateClockRecord, updateEmployee, workedTimeSummary,
 } from '../factorial/hr.js';
 import {
-  balanceShape, clockRecordShape, documentShape, employeeShape, expenseShape, leaveShape, leaveTypeShape, memberShape,
-  plannedShiftShape, taskShape,
+  balanceShape, clockRecordShape, clockRequestShape, documentShape, employeeShape, expenseShape, holidayShape, leaveShape,
+  leaveTypeShape, memberShape, overtimeShape, plannedShiftShape, taskShape,
 } from '../factorial/views.js';
 import { checkInputPolicy, checkToolPolicy, isToolDisabled, redactInScope, runInCallScope, validatePolicyConfig } from '../factorial/policy.js';
 
@@ -165,6 +169,23 @@ const clockChangeShape = {
   observations: freeText(500).optional().describe('Note on the correction.'),
 };
 
+const clockRequestQuery = {
+  from: dateSchema.optional().describe('Requests about days from this one.'),
+  to: dateSchema.optional().describe('Requests about days up to this one.'),
+  pendingOnly: z.boolean().optional().describe('Only requests still waiting for a decision.'),
+};
+
+const overtimeQuery = {
+  from: dateSchema.optional().describe('Overtime days from this one.'),
+  to: dateSchema.optional().describe('Overtime days up to this one.'),
+  status: z.enum(['pending', 'approved', 'rejected']).optional(),
+};
+
+const holidayPeriod = {
+  from: dateSchema.describe('First day (YYYY-MM-DD).'),
+  to: dateSchema.describe('Last day (YYYY-MM-DD).'),
+};
+
 const plannedShiftRow = z.strictObject({
   employeeId: idSchema.describe('Employee id.'),
   startAt: timestampSchema.describe('Start, ISO 8601 with offset.'),
@@ -285,21 +306,25 @@ export const FACTORIAL_TOOLS: ToolDefinition[] = [
     name: 'factorial_absence_summary',
     title: 'Absence summary (Factorial)',
     description:
-      'Absence in a period without names or leave types: approved and pending leaves, how many people were away, and the weekdays (Monday to Friday, not the company calendar) the approved leaves cover within the period.',
-    inputShape: periodShape,
+      'Absence in a period without names or leave types, of the leave types that are not worked time: approved and pending leaves, how many people were away, and the working days the approved leaves cover within the period (Monday to Friday less the company holidays in Factorial, a half day as 0.5; not each employee\'s own work calendar). When fewer than 3 people were away, the counts are null so no one can be singled out. At most 400 days.',
+    inputShape: {
+      from: dateSchema.describe('First day of the period (YYYY-MM-DD).'),
+      to: dateSchema.describe('Last day of the period (YYYY-MM-DD), at most 400 days after the first.'),
+    },
     outputShape: {
       from: z.string(),
       to: z.string(),
-      approvedLeaves: z.number(),
+      approvedLeaves: z.number().nullable(),
       pendingLeaves: z.number(),
-      peopleWithLeave: z.number(),
-      weekdaysAbsent: z.number(),
+      peopleWithLeave: z.number().nullable(),
+      workingDaysAbsent: z.number().nullable(),
+      holidaysSubtracted: z.number().describe('Company holidays in the period that were not counted.'),
       truncated,
     },
     annotations: READ_TOOL_ANNOTATIONS,
     returnsUpstreamContent: false,
     summary: 'Summarised absence.',
-    upstream: [{ access: 'read', method: 'GET', path: `${API_PREFIX}/timeoff/leaves` }],
+    upstream: [{ access: 'read', method: 'GET', path: `${API_PREFIX}/timeoff/leaves` }, { access: 'read', method: 'GET', path: `${API_PREFIX}/holidays/company_holidays` }],
     functions: [],
     handler: async (client, input) => absenceSummary(client, input),
   }),
@@ -319,7 +344,7 @@ export const FACTORIAL_TOOLS: ToolDefinition[] = [
     annotations: READ_TOOL_ANNOTATIONS,
     returnsUpstreamContent: true,
     summary: 'Listed employees.',
-    upstream: [{ access: 'read', method: 'GET', path: `${API_PREFIX}/employees/employees` }],
+    upstream: [{ access: 'read', method: 'GET', path: `${API_PREFIX}/employees/employees` }, { access: 'read', method: 'GET', path: `${API_PREFIX}/locations/locations` }],
     functions: [],
     handler: async (client, input) => listEmployees(client, input),
   }),
@@ -332,7 +357,11 @@ export const FACTORIAL_TOOLS: ToolDefinition[] = [
     annotations: READ_TOOL_ANNOTATIONS,
     returnsUpstreamContent: true,
     summary: 'Fetched employee.',
-    upstream: [{ access: 'read', method: 'GET', path: `${API_PREFIX}/employees/employees/{employeeId}` }],
+    upstream: [
+      { access: 'read', method: 'GET', path: `${API_PREFIX}/employees/employees/{employeeId}` },
+      { access: 'read', method: 'GET', path: `${API_PREFIX}/employees/employees` },
+      { access: 'read', method: 'GET', path: `${API_PREFIX}/locations/locations` },
+    ],
     functions: [],
     handler: async (client, input) => getEmployee(client, input),
   }),
@@ -356,7 +385,10 @@ export const FACTORIAL_TOOLS: ToolDefinition[] = [
     annotations: WRITE_TOOL_ANNOTATIONS,
     returnsUpstreamContent: true,
     summary: 'Updated employee.',
-    upstream: [{ access: 'write', method: 'PUT', path: `${API_PREFIX}/employees/employees/{employeeId}` }],
+    upstream: [
+      { access: 'read', method: 'GET', path: `${API_PREFIX}/employees/employees` },
+      { access: 'write', method: 'PUT', path: `${API_PREFIX}/employees/employees/{employeeId}` },
+    ],
     // Work details only: none of the business functions (no pay, bank details or roles).
     functions: [],
     handler: async (client, input) => updateEmployee(client, input),
@@ -372,6 +404,7 @@ export const FACTORIAL_TOOLS: ToolDefinition[] = [
     returnsUpstreamContent: true,
     summary: 'Fetched my profile.',
     upstream: [
+      { access: 'read', method: 'GET', path: `${API_PREFIX}/locations/locations` },
       { access: 'read', method: 'GET', path: `${API_PREFIX}/employees/employees` },
       { access: 'read', method: 'GET', path: `${API_PREFIX}/api_public/credentials` },
       { access: 'read', method: 'GET', path: `${API_PREFIX}/employees/employees/{employeeId}` },
@@ -526,6 +559,7 @@ export const FACTORIAL_TOOLS: ToolDefinition[] = [
     returnsUpstreamContent: true,
     summary: 'Deleted leave.',
     upstream: [
+      { access: 'read', method: 'GET', path: `${API_PREFIX}/employees/employees` },
       { access: 'read', method: 'GET', path: `${API_PREFIX}/timeoff/leaves/{leaveId}` },
       { access: 'write', method: 'DELETE', path: `${API_PREFIX}/timeoff/leaves/{leaveId}` },
     ],
@@ -539,13 +573,14 @@ export const FACTORIAL_TOOLS: ToolDefinition[] = [
       defineTool({
         name: `factorial_${decision}_leave`,
         title: `${verb} a leave (Factorial)`,
-        description: `${verb} a leave that is waiting for a decision, for any employee.`,
+        description: `${verb} a leave that is waiting for a decision, for any employee but the person the call is made for.`,
         inputShape: { leaveId: idSchema.describe('Leave id.') },
         outputShape: leaveShape.shape,
         annotations: WRITE_TOOL_ANNOTATIONS,
         returnsUpstreamContent: true,
         summary: `${verb === 'Approve' ? 'Approved' : 'Rejected'} leave.`,
         upstream: [
+          { access: 'read', method: 'GET', path: `${API_PREFIX}/employees/employees` },
           { access: 'read', method: 'GET', path: `${API_PREFIX}/timeoff/leaves/{leaveId}` },
           { access: 'write', method: 'POST', path: `${API_PREFIX}/timeoff/leaves/${decision}` },
         ],
@@ -580,7 +615,7 @@ export const FACTORIAL_TOOLS: ToolDefinition[] = [
   defineTool({
     name: 'factorial_list_balances',
     title: 'Time-off balances (Factorial)',
-    description: 'Holiday and other time-off balances (total, used, available days) for all employees or one.',
+    description: 'Holiday and other time-off balances for all employees or one: unit (days or hours), the period they belong to, total, used, available, carried over and when it expires, and what is approved for later.',
     inputShape: {
       employeeId: idSchema.optional().describe('Only this employee.'),
       referenceDate: dateSchema.optional().describe('Balance as of this day (default today).'),
@@ -590,6 +625,7 @@ export const FACTORIAL_TOOLS: ToolDefinition[] = [
     returnsUpstreamContent: true,
     summary: 'Listed balances.',
     upstream: [
+      { access: 'read', method: 'GET', path: `${API_PREFIX}/employees/employees` },
       { access: 'read', method: 'GET', path: `${API_PREFIX}/timeoff/allowance_stats` },
       { access: 'read', method: 'GET', path: `${API_PREFIX}/timeoff/allowances` },
     ],
@@ -645,7 +681,7 @@ export const FACTORIAL_TOOLS: ToolDefinition[] = [
     annotations: READ_TOOL_ANNOTATIONS,
     returnsUpstreamContent: true,
     summary: 'Listed clock records.',
-    upstream: [{ access: 'read', method: 'GET', path: `${API_PREFIX}/attendance/shifts` }],
+    upstream: [{ access: 'read', method: 'GET', path: `${API_PREFIX}/attendance/shifts` }, { access: 'read', method: 'GET', path: `${API_PREFIX}/employees/employees` }],
     functions: [],
     handler: async (client, input) => listClockRecords(client, input),
   }),
@@ -695,7 +731,7 @@ export const FACTORIAL_TOOLS: ToolDefinition[] = [
     annotations: READ_TOOL_ANNOTATIONS,
     returnsUpstreamContent: true,
     summary: 'Summarised worked time.',
-    upstream: [{ access: 'read', method: 'GET', path: `${API_PREFIX}/attendance/worked_times` }],
+    upstream: [{ access: 'read', method: 'GET', path: `${API_PREFIX}/attendance/worked_times` }, { access: 'read', method: 'GET', path: `${API_PREFIX}/employees/employees` }],
     functions: [],
     handler: async (client, input) => workedTimeSummary(client, input),
   }),
@@ -775,25 +811,6 @@ export const FACTORIAL_TOOLS: ToolDefinition[] = [
     handler: async (client, input) => createClockRecord(client, input),
   }),
   defineTool({
-    name: 'factorial_create_my_clock_record',
-    self: true,
-    title: 'Add my clock record (Factorial)',
-    description: `Add a worked period to the person's own time register afterwards. Factorial's own rules for closed periods apply. ${myNote}`,
-    inputShape: clockRecordInput,
-    outputShape: clockRecordShape.shape,
-    annotations: WRITE_TOOL_ANNOTATIONS,
-    returnsUpstreamContent: true,
-    summary: 'Added my clock record.',
-    upstream: [
-      { access: 'read', method: 'GET', path: `${API_PREFIX}/employees/employees` },
-      { access: 'read', method: 'GET', path: `${API_PREFIX}/api_public/credentials` },
-      { access: 'write', method: 'POST', path: `${API_PREFIX}/attendance/shifts` },
-    ],
-    // The time register: none of the business functions.
-    functions: [],
-    handler: async (client, input) => createMyClockRecord(client, input),
-  }),
-  defineTool({
     name: 'factorial_update_clock_record',
     title: 'Correct a clock record (Factorial)',
     description: "Correct the times or note of a clock record. Factorial keeps the record's history and its rules for closed periods apply.",
@@ -808,24 +825,217 @@ export const FACTORIAL_TOOLS: ToolDefinition[] = [
     handler: async (client, input) => updateClockRecord(client, input),
   }),
   defineTool({
-    name: 'factorial_update_my_clock_record',
+    name: 'factorial_request_my_clock_record',
     self: true,
-    title: 'Correct my clock record (Factorial)',
-    description: `Correct the times or note of one of the person's own clock records; checked to be theirs first. ${myNote}`,
-    inputShape: clockChangeShape,
-    outputShape: clockRecordShape.shape,
+    title: 'Ask to add my clock record (Factorial)',
+    description: `Ask to add a worked period to the person's own time register afterwards, e.g. a forgotten clock-in. It goes as a request their approver decides on in Factorial; the register is not changed until then. ${myNote}`,
+    inputShape: { ...clockRecordInput, reason: freeText(500).optional().describe('Why it is added afterwards.') },
+    outputShape: clockRequestShape.shape,
     annotations: WRITE_TOOL_ANNOTATIONS,
     returnsUpstreamContent: true,
-    summary: 'Corrected my clock record.',
+    summary: 'Asked to add my clock record.',
+    upstream: [
+      { access: 'read', method: 'GET', path: `${API_PREFIX}/employees/employees` },
+      { access: 'read', method: 'GET', path: `${API_PREFIX}/api_public/credentials` },
+      { access: 'write', method: 'POST', path: `${API_PREFIX}/attendance/edit_timesheet_requests` },
+    ],
+    // A request about the time register: none of the business functions.
+    functions: [],
+    handler: async (client, input) => requestMyClockRecord(client, input),
+  }),
+  defineTool({
+    name: 'factorial_request_my_clock_correction',
+    self: true,
+    title: 'Ask to correct my clock record (Factorial)',
+    description: `Ask to correct the times or note of one of the person's own clock records; checked to be theirs first. It goes as a request their approver decides on in Factorial. ${myNote}`,
+    inputShape: { ...clockChangeShape, reason: freeText(500).optional().describe('Why it is corrected.') },
+    outputShape: clockRequestShape.shape,
+    annotations: WRITE_TOOL_ANNOTATIONS,
+    returnsUpstreamContent: true,
+    summary: 'Asked to correct my clock record.',
     upstream: [
       { access: 'read', method: 'GET', path: `${API_PREFIX}/employees/employees` },
       { access: 'read', method: 'GET', path: `${API_PREFIX}/api_public/credentials` },
       { access: 'read', method: 'GET', path: `${API_PREFIX}/attendance/shifts/{recordId}` },
-      { access: 'write', method: 'PUT', path: `${API_PREFIX}/attendance/shifts/{recordId}` },
+      { access: 'write', method: 'POST', path: `${API_PREFIX}/attendance/edit_timesheet_requests` },
     ],
-    // The time register: none of the business functions.
+    // A request about the time register: none of the business functions.
     functions: [],
-    handler: async (client, input) => updateMyClockRecord(client, input),
+    handler: async (client, input) => requestMyClockCorrection(client, input),
+  }),
+  defineTool({
+    name: 'factorial_list_my_clock_requests',
+    self: true,
+    title: 'My requests to change my clock records (Factorial)',
+    description: `The person's own requests to add or correct clock records, with their status. ${myNote}`,
+    inputShape: clockRequestQuery,
+    outputShape: { requests: z.array(clockRequestShape), truncated },
+    annotations: READ_TOOL_ANNOTATIONS,
+    returnsUpstreamContent: true,
+    summary: 'Listed my clock requests.',
+    upstream: [
+      { access: 'read', method: 'GET', path: `${API_PREFIX}/employees/employees` },
+      { access: 'read', method: 'GET', path: `${API_PREFIX}/api_public/credentials` },
+      { access: 'read', method: 'GET', path: `${API_PREFIX}/attendance/edit_timesheet_requests` },
+    ],
+    functions: [],
+    handler: async (client, input) => listMyClockRequests(client, input),
+  }),
+  defineTool({
+    name: 'factorial_list_team_clock_requests',
+    team: true,
+    title: "My team's requests to change clock records (Factorial)",
+    description: `Requests from the person's team to add or correct clock records, e.g. those waiting for a decision. They are decided in Factorial. ${teamNote}`,
+    inputShape: clockRequestQuery,
+    outputShape: { requests: z.array(clockRequestShape), truncated },
+    annotations: READ_TOOL_ANNOTATIONS,
+    returnsUpstreamContent: true,
+    summary: "Listed my team's clock requests.",
+    upstream: [
+      { access: 'read', method: 'GET', path: `${API_PREFIX}/employees/employees` },
+      { access: 'read', method: 'GET', path: `${API_PREFIX}/api_public/credentials` },
+      { access: 'read', method: 'GET', path: `${API_PREFIX}/teams/teams` },
+      { access: 'read', method: 'GET', path: `${API_PREFIX}/attendance/edit_timesheet_requests` },
+    ],
+    functions: [],
+    handler: async (client, input) => listTeamClockRequests(client, input),
+  }),
+  // ----------------------------------------------------------------------------------------------------- overtime
+  defineTool({
+    name: 'factorial_list_overtime_requests',
+    title: 'Overtime requests (Factorial)',
+    description: 'Overtime requests of all employees or one, with day, hours and status.',
+    inputShape: { ...overtimeQuery, employeeId: idSchema.optional().describe('Only this employee.') },
+    outputShape: { requests: z.array(overtimeShape), truncated },
+    annotations: READ_TOOL_ANNOTATIONS,
+    returnsUpstreamContent: true,
+    summary: 'Listed overtime requests.',
+    upstream: [{ access: 'read', method: 'GET', path: `${API_PREFIX}/attendance/overtime_requests` }, { access: 'read', method: 'GET', path: `${API_PREFIX}/employees/employees` }],
+    functions: [],
+    handler: async (client, input) => listOvertimeRequests(client, input),
+  }),
+  defineTool({
+    name: 'factorial_list_team_overtime_requests',
+    team: true,
+    title: "My team's overtime requests (Factorial)",
+    description: `Overtime requests of the person's team, e.g. those waiting for a decision. ${teamNote}`,
+    inputShape: overtimeQuery,
+    outputShape: { requests: z.array(overtimeShape), truncated },
+    annotations: READ_TOOL_ANNOTATIONS,
+    returnsUpstreamContent: true,
+    summary: "Listed my team's overtime requests.",
+    upstream: [
+      { access: 'read', method: 'GET', path: `${API_PREFIX}/employees/employees` },
+      { access: 'read', method: 'GET', path: `${API_PREFIX}/api_public/credentials` },
+      { access: 'read', method: 'GET', path: `${API_PREFIX}/teams/teams` },
+      { access: 'read', method: 'GET', path: `${API_PREFIX}/attendance/overtime_requests` },
+    ],
+    functions: [],
+    handler: async (client, input) => listTeamOvertimeRequests(client, input),
+  }),
+  ...(['approve', 'reject'] as const).flatMap(decision => {
+    const verb = decision === 'approve' ? 'Approve' : 'Reject';
+    const done = decision === 'approve' ? 'Approved' : 'Rejected';
+    const reason = decision === 'approve'
+      ? { reason: freeText(500).optional().describe('A note for the employee.') }
+      : { reason: freeText(500).describe('Why it is rejected; Factorial asks for it.') };
+    return [
+      defineTool({
+        name: `factorial_${decision}_overtime_request`,
+        title: `${verb} an overtime request (Factorial)`,
+        description: `${verb} an overtime request that is waiting for a decision, for any employee but the person the call is made for.`,
+        inputShape: { requestId: idSchema.describe('Overtime request id.'), ...reason },
+        outputShape: overtimeShape.shape,
+        annotations: WRITE_TOOL_ANNOTATIONS,
+        returnsUpstreamContent: true,
+        summary: `${done} overtime request.`,
+        upstream: [
+          { access: 'read', method: 'GET', path: `${API_PREFIX}/employees/employees` },
+          { access: 'read', method: 'GET', path: `${API_PREFIX}/attendance/overtime_requests/{requestId}` },
+          { access: 'write', method: 'POST', path: `${API_PREFIX}/attendance/overtime_requests/${decision}` },
+        ],
+        // Overtime is decided here, not paid: payroll is not touched (none of the business functions).
+        functions: [],
+        handler: async (client, input) => decideOvertime(client, input as { requestId: string; reason?: string }, decision),
+      }),
+      defineTool({
+        name: `factorial_${decision}_team_overtime_request`,
+        team: true,
+        title: `${verb} a team member's overtime request (Factorial)`,
+        description: `${verb} an overtime request of someone in the person's team that is waiting for a decision. Never the person's own. ${teamNote}`,
+        inputShape: { requestId: idSchema.describe('Overtime request id.'), ...reason },
+        outputShape: overtimeShape.shape,
+        annotations: WRITE_TOOL_ANNOTATIONS,
+        returnsUpstreamContent: true,
+        summary: `${done} team overtime request.`,
+        upstream: [
+          { access: 'read', method: 'GET', path: `${API_PREFIX}/employees/employees` },
+          { access: 'read', method: 'GET', path: `${API_PREFIX}/api_public/credentials` },
+          { access: 'read', method: 'GET', path: `${API_PREFIX}/teams/teams` },
+          { access: 'read', method: 'GET', path: `${API_PREFIX}/attendance/overtime_requests/{requestId}` },
+          { access: 'write', method: 'POST', path: `${API_PREFIX}/attendance/overtime_requests/${decision}` },
+        ],
+        // Overtime is decided here, not paid: payroll is not touched (none of the business functions).
+        functions: [],
+        handler: async (client, input) => decideTeamOvertime(client, input as { requestId: string; reason?: string }, decision),
+      }),
+    ];
+  }),
+  defineTool({
+    name: 'factorial_request_my_overtime',
+    self: true,
+    title: 'Ask for my overtime (Factorial)',
+    description: `Register overtime the person worked or will work, as a request their approver decides on in Factorial. ${myNote}`,
+    inputShape: {
+      date: dateSchema.describe('The day of the overtime.'),
+      hours: z.string().regex(/^\d{1,2}(\.\d{1,2})?$/, 'hours as a decimal, e.g. 1.5').describe('Hours of overtime, e.g. "1.5".'),
+      description: freeText(500).optional(),
+    },
+    outputShape: overtimeShape.shape,
+    annotations: WRITE_TOOL_ANNOTATIONS,
+    returnsUpstreamContent: true,
+    summary: 'Asked for my overtime.',
+    upstream: [
+      { access: 'read', method: 'GET', path: `${API_PREFIX}/employees/employees` },
+      { access: 'read', method: 'GET', path: `${API_PREFIX}/api_public/credentials` },
+      { access: 'write', method: 'POST', path: `${API_PREFIX}/attendance/overtime_requests` },
+    ],
+    // A request about time worked: none of the business functions.
+    functions: [],
+    handler: async (client, input) => requestMyOvertime(client, input),
+  }),
+  // ----------------------------------------------------------------------------------------------------- holidays
+  defineTool({
+    name: 'factorial_list_holidays',
+    title: 'Company holidays (Factorial)',
+    description: 'The company holidays in Factorial in a period, for all workplaces or one (Spain and Portugal have regional and local holidays per workplace). At most 400 days.',
+    inputShape: { ...holidayPeriod, locationId: idSchema.optional().describe('Only this workplace.') },
+    outputShape: { holidays: z.array(holidayShape), truncated },
+    annotations: READ_TOOL_ANNOTATIONS,
+    returnsUpstreamContent: true,
+    summary: 'Listed holidays.',
+    upstream: [{ access: 'read', method: 'GET', path: `${API_PREFIX}/holidays/company_holidays` }, { access: 'read', method: 'GET', path: `${API_PREFIX}/locations/locations` }],
+    functions: [],
+    handler: async (client, input) => listHolidays(client, input),
+  }),
+  defineTool({
+    name: 'factorial_list_my_holidays',
+    self: true,
+    title: 'My holidays (Factorial)',
+    description: `The company holidays at the person's own workplace in a period. At most 400 days. ${myNote}`,
+    inputShape: holidayPeriod,
+    outputShape: { holidays: z.array(holidayShape), truncated },
+    annotations: READ_TOOL_ANNOTATIONS,
+    returnsUpstreamContent: true,
+    summary: 'Listed my holidays.',
+    upstream: [
+      { access: 'read', method: 'GET', path: `${API_PREFIX}/employees/employees` },
+      { access: 'read', method: 'GET', path: `${API_PREFIX}/api_public/credentials` },
+      { access: 'read', method: 'GET', path: `${API_PREFIX}/holidays/company_holidays` },
+      { access: 'read', method: 'GET', path: `${API_PREFIX}/locations/locations` },
+    ],
+    functions: [],
+    handler: async (client, input) => listMyHolidays(client, input),
   }),
   // --------------------------------------------------------------------------------------- planned shifts (rota)
   defineTool({
@@ -841,7 +1051,7 @@ export const FACTORIAL_TOOLS: ToolDefinition[] = [
     annotations: READ_TOOL_ANNOTATIONS,
     returnsUpstreamContent: true,
     summary: 'Listed planned shifts.',
-    upstream: [{ access: 'read', method: 'GET', path: `${API_PREFIX}/shift_management/shifts` }],
+    upstream: [{ access: 'read', method: 'GET', path: `${API_PREFIX}/shift_management/shifts` }, { access: 'read', method: 'GET', path: `${API_PREFIX}/employees/employees` }],
     functions: [],
     handler: async (client, input) => listPlannedShifts(client, input),
   }),
@@ -980,16 +1190,20 @@ export const FACTORIAL_TOOLS: ToolDefinition[] = [
   defineTool({
     name: 'factorial_list_documents',
     title: 'Documents (Factorial)',
-    description: 'Documents in Factorial (contracts, payslips, certificates) by name, employee and folder, with signature status. The files themselves are opened in Factorial.',
+    description: 'Documents in Factorial (contracts, payslips, certificates) by name, employee and folder, with signature status and who is asked to sign. The files themselves are opened in Factorial.',
     inputShape: {
       employeeId: idSchema.optional().describe("Only this employee's documents."),
       folderId: idSchema.optional().describe('Only this folder.'),
+      signatureStatus: z
+        .enum(['pending', 'partially_signed', 'declined', 'completed', 'bounced_email', 'cancelled', 'error', 'expired'])
+        .optional()
+        .describe('Only documents with this signature status, e.g. pending to find who has not signed yet.'),
     },
     outputShape: { documents: z.array(documentShape), truncated },
     annotations: READ_TOOL_ANNOTATIONS,
     returnsUpstreamContent: true,
     summary: 'Listed documents.',
-    upstream: [{ access: 'read', method: 'GET', path: `${API_PREFIX}/documents/documents` }],
+    upstream: [{ access: 'read', method: 'GET', path: `${API_PREFIX}/documents/documents` }, { access: 'read', method: 'GET', path: `${API_PREFIX}/employees/employees` }],
     functions: [],
     handler: async (client, input) => listDocuments(client, input),
   }),
@@ -1091,17 +1305,21 @@ export const FACTORIAL_TOOLS: ToolDefinition[] = [
   defineTool({
     name: 'factorial_list_expenses',
     title: 'Expenses (Factorial)',
-    description: 'Expenses employees have registered in a period: merchant, category, amount, currency and status. Read only: approving or paying expenses is not possible here.',
+    description: 'Expenses employees have registered in a period (by the day of the expense): merchant, category, amount, what is to be paid back, currency and status. Read only: approving or paying expenses is not possible here.',
     inputShape: {
       from: dateSchema.describe('First day (YYYY-MM-DD).'),
       to: dateSchema.describe('Last day (YYYY-MM-DD), at most 370 days after the first.'),
       employeeId: idSchema.optional().describe('Only this employee.'),
+      status: z
+        .enum(['pending', 'changes_requested', 'approved', 'paid', 'rejected', 'reversed', 'draft', 'in_payroll', 'sent_to_pay'])
+        .optional()
+        .describe('Only expenses in this status, e.g. pending for those waiting for review.'),
     },
     outputShape: { expenses: z.array(expenseShape), truncated },
     annotations: READ_TOOL_ANNOTATIONS,
     returnsUpstreamContent: true,
     summary: 'Listed expenses.',
-    upstream: [{ access: 'read', method: 'GET', path: `${API_PREFIX}/expenses/expenses` }],
+    upstream: [{ access: 'read', method: 'GET', path: `${API_PREFIX}/expenses/expenses` }, { access: 'read', method: 'GET', path: `${API_PREFIX}/employees/employees` }],
     functions: [],
     handler: async (client, input) => listExpenses(client, input),
   }),
@@ -1109,7 +1327,7 @@ export const FACTORIAL_TOOLS: ToolDefinition[] = [
   defineTool({
     name: 'factorial_list_job_postings',
     title: 'Job postings (Factorial)',
-    description: 'Job postings in recruitment with status, team and workplace.',
+    description: 'Job postings in recruitment with status, team, workplace and how many have applied.',
     inputShape: { status: freeText(40).optional().describe('Only postings with this status, e.g. published or draft.') },
     outputShape: {
       jobPostings: z.array(
@@ -1123,6 +1341,8 @@ export const FACTORIAL_TOOLS: ToolDefinition[] = [
           remote: z.boolean().nullable(),
           publishedAt: z.string().nullable(),
           url: z.string().nullable(),
+          applications: z.number().nullable().describe('Applications in all, summed over the posting\'s phases.'),
+          activeApplications: z.number().nullable(),
         }),
       ),
       truncated,
@@ -1130,7 +1350,10 @@ export const FACTORIAL_TOOLS: ToolDefinition[] = [
     annotations: READ_TOOL_ANNOTATIONS,
     returnsUpstreamContent: true,
     summary: 'Listed job postings.',
-    upstream: [{ access: 'read', method: 'GET', path: `${API_PREFIX}/ats/job_postings` }],
+    upstream: [
+      { access: 'read', method: 'GET', path: `${API_PREFIX}/ats/job_postings` },
+      { access: 'read', method: 'GET', path: `${API_PREFIX}/ats/application_phases` },
+    ],
     functions: [],
     handler: async (client, input) => listJobPostings(client, input),
   }),
@@ -1232,7 +1455,13 @@ export function registerTools(server: McpServer, client: RedactingClient): void 
       async (input: Record<string, unknown>) => {
         try {
           // In a scope with this server's redactor, like a gateway call: audit records and context are redacted.
-          return mcpToolResult(tool, await runInCallScope({ redactor: client.redactor }, () => executeTool(tool, client, input)));
+          const data = await runInCallScope({ redactor: client.redactor }, () => executeTool(tool, client, input));
+          // Redacted as the gateway does (twice, as data, keys included), then copied as JSON, and the whole result
+          // checked last: a result that still holds a piece of the token is withheld (Codex review, PR #5).
+          const redacted = JSON.parse(JSON.stringify(redactDeep(redactDeep(data, client.redactor), client.redactor)) ?? 'null') as unknown;
+          const result = mcpToolResult(tool, redacted);
+          if (!leaksSecret(result, client.redactor)) return result;
+          return tool.batch ? withheldBatchResult() : withheldResult();
         } catch (error) {
           // Central redaction with this instance's secrets: no error text reaches the client unredacted.
           return {

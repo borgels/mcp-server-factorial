@@ -194,7 +194,8 @@ describe('call scopes', () => {
       },
     });
     expect((await a.callTool('get_employee', { employeeId: 'i1' })).isError).toBeUndefined();
-    expect(created.map(c => c.where).sort()).toEqual(['fetch', 'sink']);
+    // get_employee reads the employee and then names (managers, workplaces): every fetch tried.
+    expect([...new Set(created.map(c => c.where))].sort()).toEqual(['fetch', 'sink']);
     for (const c of created) {
       expect(String(c.error), c.where).toMatch(/FACTORIAL_DISABLED_TOOLS names 1 unknown tool/);
     }

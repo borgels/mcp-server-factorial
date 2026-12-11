@@ -114,7 +114,7 @@ describe('the person a call is made for', () => {
     expect(leaves?.url.searchParams.getAll('employee_ids[]')).toEqual(['1']);
   });
 
-  it('matches on the login email too', async () => {
+  it('never matches on the login email, which can be private (Codex review)', async () => {
     const { gw } = factorial(
       company(path => {
         if (path === 'employees/employees') return page([{ id: 8, email: 'other@demobyg.factorial', login_email: ME, active: true }]);
@@ -123,7 +123,7 @@ describe('the person a call is made for', () => {
       }),
     );
     const result = await gw.callTool('get_my_profile', {}, { actAs: { email: ME } });
-    expect(result.structuredContent).toMatchObject({ id: '8', fullName: 'Mette Hansen' });
+    expect(result).toMatchObject({ isError: true, actAsRefused: 'no_user' });
   });
 
   it('refuses with no_user when there is no employee or more than one, and never falls back', async () => {
@@ -279,9 +279,9 @@ describe('checks right before a change', () => {
     }
   });
 
-  it('corrects only my own clock record', async () => {
+  it('asks to correct only my own clock record', async () => {
     const { gw, writes } = factorial(company(path => (path === 'attendance/shifts/r1' ? { id: 'r1', employee_id: 2 } : undefined)));
-    const result = await gw.callTool('update_my_clock_record', { recordId: 'r1', clockOut: '2099-03-01T17:00:00+01:00' }, { actAs: { email: ME } });
+    const result = await gw.callTool('request_my_clock_correction', { recordId: 'r1', clockOut: '2099-03-01T17:00:00+01:00' }, { actAs: { email: ME } });
     expect(result.isError).toBe(true);
     expect(writes()).toEqual([]);
   });
@@ -366,9 +366,9 @@ describe('personal data that never leaves the server', () => {
 });
 
 describe('expenses', () => {
-  it('gives amounts as decimal strings with the currency, never a float', async () => {
+  it('gives amounts from cents as decimal strings with the currency, never a float (Fable review)', async () => {
     const { gw } = factorial(path =>
-      path === 'expenses/expenses' ? page([{ id: 1, amount: 12.5, currency: 'eur' }, { id: 2, amount: '7', currency: 'EUR' }, { id: 3, amount: 1.005 }]) : undefined,
+      path === 'expenses/expenses' ? page([{ id: 1, amount: 1250, currency: 'eur', category: { id: 'c1', name: 'Taxi' } }, { id: 2, amount: '700', currency: 'EUR' }, { id: 3, amount: 1.005 }]) : undefined,
     );
     const result = await gw.callTool('list_expenses', { from: '2026-11-01', to: '2026-11-30' });
     const amounts = (result.structuredContent as { expenses: Array<{ amount: string | null; currency: string | null }> }).expenses;
@@ -377,6 +377,7 @@ describe('expenses', () => {
       ['7.00', 'EUR'],
       [null, null],
     ]);
+    expect((result.structuredContent as { expenses: Array<{ category: string | null }> }).expenses[0]?.category).toBe('Taxi');
   });
 
   it('has no tool that approves, pays or reimburses', async () => {
@@ -399,5 +400,275 @@ describe('the base address', () => {
     expect(calls[0]?.url.origin).toBe('https://api.factorialhr.com');
     expect(calls[0]?.url.pathname).toBe('/api/2026-10-01/resources/api_public/credentials');
     expect(API).toBe('https://api.factorialhr.com/api/2026-10-01/resources');
+  });
+});
+
+describe('the review of PR #5 (Codex and the value review)', () => {
+  const leave = (over: Record<string, unknown>) => ({ id: 'l1', employee_id: 2, start_on: future, approved: null, ...over });
+
+  it('refuses the person when the lookup of their email was cut short, or Factorial does not say they are active', async () => {
+    const truncated = factorial(company(path => (path === 'employees/employees' ? page([{ id: 1, email: ME, active: true }], 'next') : undefined)));
+    const cut = await truncated.gw.callTool('request_my_leave', { leaveTypeId: 'lt1', startOn: future, finishOn: future }, { actAs: { email: ME } });
+    expect(cut).toMatchObject({ isError: true, actAsRefused: 'no_user' });
+    expect(truncated.writes()).toEqual([]);
+    const unknown = factorial(company(path => (path === 'employees/employees' ? page([{ id: 1, email: ME }]) : undefined)));
+    const noActive = await unknown.gw.callTool('request_my_leave', { leaveTypeId: 'lt1', startOn: future, finishOn: future }, { actAs: { email: ME } });
+    expect(noActive).toMatchObject({ isError: true, actAsRefused: 'no_user' });
+    expect(unknown.writes()).toEqual([]);
+  });
+
+  it('decides or deletes a leave only when Factorial says it is waiting (approved present and null)', async () => {
+    const shapes: Array<Record<string, unknown>> = [{}, { approved: 'yes' }, { approved: 0 }];
+    for (const shape of shapes) {
+      const body: Record<string, unknown> = { id: 'l1', employee_id: 2, start_on: future, ...shape };
+      const { gw, writes } = factorial(company(path => (path === 'timeoff/leaves/l1' ? body : undefined)));
+      for (const tool of ['approve_leave', 'reject_leave', 'delete_leave']) {
+        const result = await gw.callTool(tool, { leaveId: 'l1' });
+        expect(result.isError, `${tool} ${JSON.stringify(shape)}`).toBe(true);
+      }
+      expect(writes()).toEqual([]);
+    }
+  });
+
+  it('refuses a start that cannot be read before a delete', async () => {
+    for (const startOn of ['not-a-date', '2099-02-30', null]) {
+      const { gw, writes } = factorial(company(path => (path === 'timeoff/leaves/l1' ? leave({ start_on: startOn }) : undefined)));
+      expect((await gw.callTool('delete_leave', { leaveId: 'l1' })).isError).toBe(true);
+      expect(writes()).toEqual([]);
+    }
+    for (const startAt of ['not-a-time', '', null]) {
+      const { gw, writes } = factorial(company(path => (path === 'shift_management/shifts/s1' ? { id: 's1', employee_id: 2, start_at: startAt } : undefined)));
+      expect((await gw.callTool('delete_planned_shift', { shiftId: 's1' })).isError).toBe(true);
+      expect(writes()).toEqual([]);
+    }
+  });
+
+  it("never lets the person decide or delete their own leave or change their own record through HR's tools", async () => {
+    const { gw, writes } = factorial(
+      company((path, _url, init) => {
+        if (init?.method === 'POST') return leave({ employee_id: 1, approved: true });
+        if (path === 'timeoff/leaves/l1') return leave({ employee_id: 1 });
+        if (path === 'attendance/overtime_requests/o1') return { id: 'o1', employee_id: 1, status: 'pending' };
+        return undefined;
+      }),
+    );
+    const calls: Array<[string, Record<string, unknown>]> = [
+      ['approve_leave', { leaveId: 'l1' }],
+      ['reject_leave', { leaveId: 'l1' }],
+      ['delete_leave', { leaveId: 'l1' }],
+      ['approve_overtime_request', { requestId: 'o1' }],
+      ['reject_overtime_request', { requestId: 'o1', reason: 'no' }],
+      ['update_employee', { employeeId: '1', managerId: '4' }],
+    ];
+    for (const [tool, input] of calls) {
+      const result = await gw.callTool(tool, input as never, { actAs: { email: ME } });
+      expect(result.isError, tool).toBe(true);
+    }
+    expect(writes()).toEqual([]);
+    // An HR person who is no employee may decide anyone's.
+    const outside = await gw.callTool('approve_leave', { leaveId: 'l1' }, { actAs: { email: 'hr@outside.test' } });
+    expect(outside.isError).toBeUndefined();
+    expect(writes().map(call => call.path)).toEqual(['timeoff/leaves/approve']);
+  });
+
+  it('gives the work email only, never the login email', async () => {
+    const { gw } = factorial(path => (path === 'employees/employees/9' ? { id: 9, login_email: 'private@mail.test', personal_email: 'private@mail.test' } : undefined));
+    const result = await gw.callTool('get_employee', { employeeId: '9' });
+    expect((result.structuredContent as { workEmail: unknown }).workEmail).toBeNull();
+    expect(JSON.stringify(result)).not.toContain('private@mail.test');
+  });
+
+  it("sends the token through the gateway to Factorial's own hosts only", () => {
+    for (const baseUrl of [
+      'http://127.0.0.1:9',
+      'http://localhost',
+      'https://evil.api.factorialhr.com',
+      'https://api.factorialhr.com.evil.test',
+      'https://api.factorialhr.com:8443',
+      'https://example.test',
+    ]) {
+      expect(() => createFactorialGateway({ accessToken: KEY, baseUrl }), baseUrl).toThrow();
+      const sneaked = { accessToken: KEY, baseUrl, allowCustomBaseUrl: true } as unknown as Parameters<typeof createFactorialGateway>[0];
+      expect(() => createFactorialGateway(sneaked), baseUrl).toThrow();
+    }
+    expect(() => createFactorialGateway({ accessToken: KEY, baseUrl: 'https://api.eu2.demo.factorial.dev' })).not.toThrow();
+  });
+
+  it('asks to add or correct my own clock records as requests, never writing the register', async () => {
+    const { gw, writes } = factorial(
+      company((path, _url, init) => {
+        if (path === 'attendance/shifts/r1') return { id: 'r1', employee_id: 1 };
+        if (init?.method === 'POST') return { id: 'q1', employee_id: 1, approved: null, request_type: 'create_shift' };
+        return undefined;
+      }),
+    );
+    const add = await gw.callTool(
+      'request_my_clock_record',
+      { date: '2099-03-01', clockIn: '2099-03-01T08:00:00+01:00', clockOut: '2099-03-01T16:00:00+01:00' },
+      { actAs: { email: ME } },
+    );
+    expect(add.isError).toBeUndefined();
+    expect((add.structuredContent as { status: string }).status).toBe('pending');
+    const fix = await gw.callTool('request_my_clock_correction', { recordId: 'r1', clockOut: '2099-03-01T17:00:00+01:00' }, { actAs: { email: ME } });
+    expect(fix.isError).toBeUndefined();
+    const body = (call: { body: unknown }) => call.body as Record<string, unknown>;
+    expect(writes().map(call => [call.path, body(call).request_type, body(call).employee_id])).toEqual([
+      ['attendance/edit_timesheet_requests', 'create_shift', '1'],
+      ['attendance/edit_timesheet_requests', 'update_shift', '1'],
+    ]);
+  });
+
+  it("decides only pending overtime of the team, never the lead's own, and asks for my overtime in my name", async () => {
+    const requests: Record<string, unknown> = {
+      o2: { id: 'o2', employee_id: 2, status: 'pending' },
+      o5: { id: 'o5', employee_id: 5, status: 'pending' },
+      o3: { id: 'o3', employee_id: 3, status: 'approved' },
+      o1: { id: 'o1', employee_id: 1, status: 'pending' },
+    };
+    const { gw, writes } = factorial(
+      company((path, _url, init) => {
+        const id = path.split('/')[2];
+        if (path.startsWith('attendance/overtime_requests/') && id && requests[id]) return requests[id];
+        if (init?.method === 'POST') return { id: 'x', employee_id: 1, status: 'pending', hours_amount_in_cents: 150 };
+        return undefined;
+      }),
+    );
+    for (const requestId of ['o5', 'o3', 'o1']) {
+      expect((await gw.callTool('approve_team_overtime_request', { requestId }, { actAs: { email: ME } })).isError, requestId).toBe(true);
+    }
+    expect(writes()).toEqual([]);
+    expect((await gw.callTool('approve_team_overtime_request', { requestId: 'o2' }, { actAs: { email: ME } })).isError).toBeUndefined();
+    const mine = await gw.callTool('request_my_overtime', { date: '2099-03-01', hours: '1.5' }, { actAs: { email: ME } });
+    expect((mine.structuredContent as { hours: string }).hours).toBe('1.50');
+    expect(writes().map(call => [call.path, call.body])).toEqual([
+      ['attendance/overtime_requests/approve', { id: 'o2' }],
+      ['attendance/overtime_requests', { employee_id: '1', author_id: '1', date: '2099-03-01', hours_amount: 1.5 }],
+    ]);
+  });
+
+  it('counts absence of non-worked leave types in working days less holidays, a half day as 0.5, and hides small groups', async () => {
+    const leaves = [
+      { id: 'a', employee_id: 2, start_on: '2099-03-02', finish_on: '2099-03-06', approved: true },
+      { id: 'b', employee_id: 3, start_on: '2099-03-02', finish_on: '2099-03-02', half_day: 'beginning_of_day', approved: true },
+      { id: 'c', employee_id: 4, start_on: '2099-03-09', finish_on: '2099-03-09', approved: true },
+      { id: 'd', employee_id: 5, start_on: '2099-03-09', finish_on: '2099-03-09', approved: null },
+    ];
+    const { gw, calls } = factorial(path => {
+      if (path === 'timeoff/leaves') return page(leaves);
+      if (path === 'holidays/company_holidays') return page([{ id: 'h', date: '2099-03-04' }]);
+      return undefined;
+    });
+    const result = await gw.callTool('absence_summary', { from: '2099-03-01', to: '2099-03-31' });
+    // 2-6 March is five weekdays less the holiday on the 4th: 4; the half day: 0.5; the 9th: 1.
+    expect(result.structuredContent).toEqual({
+      from: '2099-03-01',
+      to: '2099-03-31',
+      approvedLeaves: 3,
+      pendingLeaves: 1,
+      peopleWithLeave: 3,
+      workingDaysAbsent: 5.5,
+      holidaysSubtracted: 1,
+      truncated: false,
+    });
+    expect(calls.find(call => call.path === 'timeoff/leaves')?.url.searchParams.get('type_is_workable')).toBe('false');
+    const small = factorial(path => (path === 'timeoff/leaves' ? page(leaves.slice(0, 2)) : path === 'holidays/company_holidays' ? page([]) : undefined));
+    const hidden = (await small.gw.callTool('absence_summary', { from: '2099-03-01', to: '2099-03-31' })).structuredContent as Record<string, unknown>;
+    expect([hidden.approvedLeaves, hidden.peopleWithLeave, hidden.workingDaysAbsent]).toEqual([null, null, null]);
+  });
+
+  it('names the employees in lists, and gives balances with unit, period and carry-over', async () => {
+    const { gw } = factorial(path => {
+      if (path === 'employees/employees') return page([{ id: 2, access_id: 'acc2', full_name: 'Ana Blanco' }]);
+      if (path === 'timeoff/allowances') return page([{ id: 10, name: 'Vacaciones', allowance_type: 'days' }]);
+      if (path === 'timeoff/allowance_stats') {
+        return page([
+          {
+            employee_id: 2,
+            allowance_id: 10,
+            available_days: '12.5',
+            used_days: '10.0',
+            total: '22.5',
+            accumulated_carry_over: '3.0',
+            outstanding_units: '2.0',
+            cycles: [{ start_at: '2000-01-01', end_at: '2999-12-31' }],
+            cycle_carry_overs: [{ from_cycle_ending_on: '2098-12-31', expire_in_months: 3, non_expire: false, total: '3.0', taken: '1.0', expired: '0.0' }],
+          },
+        ]);
+      }
+      if (path === 'documents/documents') {
+        return page([
+          { id: 'd1', employee_id: 2, filename: 'Contrato.pdf', signature_status: 'pending', signees: ['acc2'] },
+          { id: 'd2', signature_status: 'completed' },
+        ]);
+      }
+      if (path === 'shift_management/shifts') return page([{ id: 's', employee_id: 2 }]);
+      return undefined;
+    });
+    const balances = (await gw.callTool('list_balances', {})).structuredContent as { balances: Array<Record<string, unknown>> };
+    expect(balances.balances[0]).toMatchObject({
+      employeeName: 'Ana Blanco',
+      allowance: 'Vacaciones',
+      unit: 'days',
+      cycleStart: '2000-01-01',
+      available: 12.5,
+      carriedOver: 3,
+      carryOverExpiresOn: '2099-03-31',
+      scheduled: 2,
+    });
+    const documents = (await gw.callTool('list_documents', { signatureStatus: 'pending' })).structuredContent as { documents: Array<Record<string, unknown>> };
+    expect(documents.documents).toEqual([expect.objectContaining({ id: 'd1', employeeName: 'Ana Blanco', signees: [{ accessId: 'acc2', name: 'Ana Blanco' }] })]);
+    const shifts = (await gw.callTool('list_planned_shifts', { from: '2099-03-07', to: '2099-03-07' })).structuredContent as { shifts: Array<Record<string, unknown>> };
+    expect(shifts.shifts[0]?.employeeName).toBe('Ana Blanco');
+  });
+
+  it('asks for the planned shifts up to the end of the last day, and expenses including the last day', async () => {
+    const { gw, calls } = factorial(() => undefined);
+    await gw.callTool('list_planned_shifts', { from: '2099-03-07', to: '2099-03-07' });
+    const shifts = calls.find(call => call.path === 'shift_management/shifts');
+    expect([shifts?.url.searchParams.get('start_at'), shifts?.url.searchParams.get('end_at')]).toEqual(['2099-03-07', '2099-03-08']);
+    await gw.callTool('list_expenses', { from: '2099-03-01', to: '2099-03-31', status: 'pending' });
+    expect(calls.find(call => call.path === 'expenses/expenses')?.url.searchParams.get('to')).toBe('2099-04-01');
+  });
+
+  it('lists holidays, mine at my own workplace', async () => {
+    const { gw, calls } = factorial(
+      company(path => {
+        if (path === 'holidays/company_holidays') return page([{ id: 'h1', summary: 'Sant Joan', date: '2099-06-24', location_id: 3 }]);
+        if (path === 'locations/locations') return page([{ id: 3, name: 'Barcelona' }]);
+        return undefined;
+      }),
+    );
+    const result = await gw.callTool('list_my_holidays', { from: '2099-01-01', to: '2099-12-31' }, { actAs: { email: ME } });
+    expect(result.structuredContent).toEqual({
+      holidays: [{ id: 'h1', name: 'Sant Joan', date: '2099-06-24', halfDay: null, locationId: '3', locationName: 'Barcelona' }],
+      truncated: false,
+    });
+    expect(calls.find(call => call.path === 'holidays/company_holidays')?.url.searchParams.getAll('employee_ids[]')).toEqual(['1']);
+  });
+
+  it('counts applications per job posting from its phases', async () => {
+    const { gw } = factorial(path => {
+      if (path === 'ats/job_postings') return page([{ id: 'j1', title: 'Dependiente' }]);
+      if (path === 'ats/application_phases') {
+        return page([
+          { id: 'p1', ats_job_posting_id: 'j1', applications_count: 4, active_applications_count: 3 },
+          { id: 'p2', ats_job_posting_id: 'j1', applications_count: 2, active_applications_count: 2 },
+        ]);
+      }
+      return undefined;
+    });
+    const result = (await gw.callTool('list_job_postings', {})).structuredContent as { jobPostings: Array<Record<string, unknown>> };
+    expect(result.jobPostings[0]).toMatchObject({ applications: 6, activeApplications: 5 });
+  });
+});
+
+describe('the standalone MCP server', () => {
+  it('redacts the token from a successful answer, and withholds what still holds it (Codex review)', async () => {
+    const { connect } = await import('./helpers.js');
+    const { mcpClient } = await connect({
+      [`GET ${API}/employees/employees/e1`]: { body: { id: 'e1', full_name: 'test-api-key', email: 'x@ejemplo.test' } },
+    });
+    const result = await mcpClient.callTool({ name: 'factorial_get_employee', arguments: { employeeId: 'e1' } });
+    expect(JSON.stringify(result)).not.toContain('test-api-key');
   });
 });

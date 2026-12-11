@@ -37,22 +37,22 @@ The MCP tool names have the prefix `factorial_` (the gateway catalog has them wi
 | `list_org_units` | read | Workplaces, legal entities and teams with member counts and team leads. |
 | `list_leave_types` | read | The company's leave types. |
 | `headcount` | read | Active employees, joiners and leavers, per workplace, legal entity and team. Counts only. |
-| `absence_summary` | read | Leaves, people away and weekdays absent in a period, without names or types. |
-| `list_employees` | read | Employees with work details. |
+| `absence_summary` | read | Leaves of non-worked types, people away and working days absent (weekdays less company holidays, half days as 0.5) in a period, without names or types; counts are null below 3 people. |
+| `list_employees` | read | Employees with work details, manager's name and workplace name. |
 | `get_employee` | read | One employee with work details. |
 | `update_employee` | write | Change name, preferred name, manager, time-off manager, workplace, employee number or phone. |
 | `get_my_profile` | read, self | The person's own employee record and manager. |
 | `list_my_team` | read, team | The people in the person's team. |
-| `list_leaves` | read | Leaves of all employees or one, with type, days and status. |
+| `list_leaves` | read | Leaves of all employees or one, with type, days, status and when they were asked for. |
 | `list_my_leaves` | read, self | The person's own leaves. |
 | `list_team_leaves` | read, team | The team's leaves, e.g. those waiting for a decision. |
 | `create_leave` | write | Register a leave for an employee. |
 | `request_my_leave` | write, self | Request time off for the person. |
 | `cancel_my_leave` | write, self | Delete the person's own pending request that has not begun. |
 | `delete_leave` | write | Delete a pending leave that has not begun. |
-| `approve_leave`, `reject_leave` | write | Decide on a pending leave of any employee. |
+| `approve_leave`, `reject_leave` | write | Decide on a pending leave of any employee but the person the call is made for. |
 | `approve_team_leave`, `reject_team_leave` | write, team | Decide on a pending leave in the team; never the person's own. |
-| `list_balances` | read | Time-off balances of all employees or one. |
+| `list_balances` | read | Time-off balances of all employees or one: unit, period, total, used, available, carry-over and its expiry, scheduled. |
 | `list_my_balances` | read, self | The person's own balances. |
 | `list_team_balances` | read, team | The team's balances. |
 | `list_clock_records` | read | Clock-in and clock-out records in a period, without location. |
@@ -63,9 +63,18 @@ The MCP tool names have the prefix `factorial_` (the gateway catalog has them wi
 | `my_clock_status` | read, self | Whether the person is clocked in. |
 | `clock_in`, `clock_out` | write, self | Clock the person in or out now. |
 | `create_clock_record` | write | Add a worked period for an employee afterwards. |
-| `create_my_clock_record` | write, self | Add a worked period for the person afterwards. |
 | `update_clock_record` | write | Correct a clock record. |
-| `update_my_clock_record` | write, self | Correct the person's own clock record. |
+| `request_my_clock_record` | write, self | Ask to add a worked period for the person afterwards (a timesheet edit request the approver decides on). |
+| `request_my_clock_correction` | write, self | Ask to correct the person's own clock record (a timesheet edit request). |
+| `list_my_clock_requests` | read, self | The person's own timesheet edit requests. |
+| `list_team_clock_requests` | read, team | The team's timesheet edit requests (decided in Factorial). |
+| `list_overtime_requests` | read | Overtime requests of all employees or one. |
+| `approve_overtime_request`, `reject_overtime_request` | write | Decide on a pending overtime request of any employee but the person. |
+| `list_team_overtime_requests` | read, team | The team's overtime requests. |
+| `approve_team_overtime_request`, `reject_team_overtime_request` | write, team | Decide on a pending overtime request in the team; never the person's own. |
+| `request_my_overtime` | write, self | Ask for overtime for the person. |
+| `list_holidays` | read | Company holidays in a period, for all workplaces or one. |
+| `list_my_holidays` | read, self | Company holidays at the person's own workplace. |
 | `list_planned_shifts` | read | The shift plan in a period. |
 | `list_my_planned_shifts` | read, self | The person's own planned shifts. |
 | `list_team_planned_shifts` | read, team | The team's planned shifts. |
@@ -74,23 +83,25 @@ The MCP tool names have the prefix `factorial_` (the gateway catalog has them wi
 | `create_team_planned_shift` | write, team | Plan a shift for someone in the team. |
 | `delete_planned_shift` | write | Remove a planned shift that has not begun. |
 | `delete_team_planned_shift` | write, team | Remove a team member's planned shift that has not begun. |
-| `list_documents` | read | Documents by name, employee and folder, with signature status. |
+| `list_documents` | read | Documents by name, employee and folder, with signature status and signees; filter on signature status. |
 | `list_my_documents` | read, self | The person's own documents. |
 | `list_my_tasks` | read, self | Tasks assigned to the person. |
 | `create_my_task` | write, self | Add a task for the person. |
 | `set_my_task_status` | write, self | Mark the person's own task. |
 | `create_task` | write | Add a task for one or more employees. |
-| `list_expenses` | read | Expenses in a period: merchant, category, amount, currency, status. |
-| `list_job_postings` | read | Job postings in recruitment. |
+| `list_expenses` | read | Expenses in a period: merchant, category, amount and reimbursable amount (from cents), currency, status; filter on status. |
+| `list_job_postings` | read | Job postings in recruitment, with the number of applications. |
 | `list_applications` | read | Applications for a job posting, with candidate names and phases. |
 | `move_application` | write | Move an application to another phase. |
 
 ## People and teams
 
-- **The person.** A host that has verified the person a call is made for passes `actAs: { email }` in the call context (`src/act-as.ts`). The person's employee is the one active employee in Factorial whose work email or login email is that address, compared case-insensitively. No such employee, or more than one, refuses the call with `actAsRefused: 'no_user'` before anything is changed; a "self" or "team" tool never falls back to the whole company. The email is only sent to Factorial to find the employee; it is never written to the audit or put in a text of ours.
-- **The team.** The person's team is every active employee whose manager or time-off manager the person is in Factorial, and every member of a team in Factorial that the person leads. It is read fresh on every call. A team tool refuses an employee outside it (and the person's own leave) before anything is sent, and drops anything outside it from an answer.
+- **The person.** A host that has verified the person a call is made for passes `actAs: { email }` in the call context (`src/act-as.ts`). The person's employee is the one active employee in Factorial whose company communications email (`email`) is that address, compared case-insensitively, and whom Factorial says is active (`active: true`). The login email is never used: it can be a private address. The lookup must be complete: an answer cut short, no such employee, or more than one, refuses the call with `actAsRefused: 'no_user'` before anything is changed; a "self" or "team" tool never falls back to the whole company. The email is only sent to Factorial to find the employee; it is never written to the audit or put in a text of ours.
+- **The team.** The person's team is every active employee whose manager or time-off manager the person is in Factorial, and every member of a team in Factorial that the person leads. It is read fresh on every call, and a team that cannot be read in full refuses the call. The manager and time-off manager fields therefore decide a team lead's reach: `update_employee` (HR) can change them, never on the person's own record. A team tool refuses an employee outside it (and the person's own leave) before anything is sent, and drops anything outside it from an answer.
 - **Reads and writes.** Every request goes with the company token. Company-wide tools take an employee id from the input; "self" and "team" tools are bound by `actAs` and take no id of another person (a team tool takes only an id inside the team). Factorial's own rules (time-off policies, closed periods, approval flows) apply to every change, as when it is made in Factorial.
-- **Checks right before a change.** A leave is approved or rejected only while it is pending; a leave is deleted only while pending and before it begins; a planned shift is removed only before it begins; a "my" record or task is changed only when it is the person's own.
+- **Pass `actAs` on every call.** A host should give the person on every call, also to company-wide tools: then a company-wide change about the person themselves is refused (deciding or deleting their own leave, deciding their own overtime, changing their own employee record). A person who is no employee in Factorial (an HR person outside it) may still use the company-wide tools.
+- **The person's own time register.** The person's own additions and corrections go as timesheet edit requests (`attendance/edit_timesheet_requests`) that their approver decides on in Factorial, as when they ask in the app; the register itself is written directly only by HR's `create_clock_record` and `update_clock_record`. Factorial's public API documents no way to decide a timesheet edit request, so team leads see them (`list_team_clock_requests`) and decide in Factorial.
+- **Checks right before a change.** A leave or overtime request is decided only while Factorial says it is pending (`approved` present and `null`, or `status: pending`); a leave is deleted only while pending and when it has a real start date after today; a planned shift is removed only when its start can be read and lies ahead; a "my" record or task is changed only when it is the person's own. Dates are checked to be real calendar dates.
 
 ## What is deliberately not exposed
 
@@ -168,7 +179,7 @@ Configuration is read from the environment (see `.env.example`). Invalid numbers
 |---|---|---|
 | `FACTORIAL_ACCESS_TOKEN` | – | **Required.** OAuth access token from Factorial ID (it lives one hour). |
 | `FACTORIAL_BASE_URL` | `https://api.factorialhr.com` | Base URL of the API: production, or the demo environment `https://api.eu2.demo.factorial.dev`. Must be `https` (loopback `http` is allowed for local mocks). |
-| `FACTORIAL_ALLOW_CUSTOM_BASE_URL` | `false` | Allow a base URL outside Factorial's own hosts. |
+| `FACTORIAL_ALLOW_CUSTOM_BASE_URL` | `false` | Standalone server only: allow a base URL outside Factorial's own hosts (for a local mock). The gateway never does. |
 | `FACTORIAL_TIMEOUT_MS` | `30000` | Timeout per request attempt. |
 | `FACTORIAL_MAX_CONCURRENCY` | `4` | Maximum concurrent upstream requests. |
 | `FACTORIAL_MAX_RESPONSE_BYTES` | `10485760` | Largest response body read (at most 100 MB). |
@@ -211,7 +222,7 @@ const result = await gateway.callTool('list_team_leaves', { status: 'pending' },
 
 - **Explicit credentials.** `accessToken` is required, and a missing one throws when the gateway is created; `baseUrl` defaults to Factorial's production API. A gateway never reads `FACTORIAL_ACCESS_TOKEN` or `FACTORIAL_BASE_URL` from the environment, so one tenant cannot silently fall back to the process's credentials. The stdio and HTTP transports still read them from the environment. The host renews the one-hour access token with the refresh token it keeps, and creates a new instance with the new access.
 - **Several tenants in one process.** Create one gateway per set of credentials. Each instance redacts error text, tool results and audit records with its own key only; no secret is kept in a process-wide registry, and a dropped instance releases its key.
-- **Instance policy from the host.** Pass `policy` to `createFactorialGateway`: `enableWrites` (default false), `disabledTools` (must name known tools) and `audit`, a function that receives each audit record instead of `FACTORIAL_AUDIT_LOG` (without it the instance writes no audit; a write tool does not run if the sink throws on its start record). An instance with `policy` reads none of `FACTORIAL_ENABLE_WRITES`, `FACTORIAL_DISABLED_TOOLS`, `FACTORIAL_AUDIT_LOG` or `FACTORIAL_ALLOW_CUSTOM_BASE_URL`, so tenants in one process can have different settings. Without `policy` the instance uses the environment, like the MCP server. Each call runs in a scope of its own, so a call made from inside another instance's call never inherits its policy, sink or redactor, and every audit record is redacted as a whole with the instance's own key before the sink sees it. The limits (`FACTORIAL_TIMEOUT_MS`, ...) are still read from the environment and apply to every gateway in the process. Per-user and per-tenant authorization is the host's job.
+- **Instance policy from the host.** Pass `policy` to `createFactorialGateway`: `enableWrites` (default false), `disabledTools` (must name known tools) and `audit`, a function that receives each audit record instead of `FACTORIAL_AUDIT_LOG` (without it the instance writes no audit; a write tool does not run if the sink throws on its start record). The token of a gateway instance goes only to `https://api.factorialhr.com` or `https://api.eu2.demo.factorial.dev`: exact host, https, default port, never loopback and never a custom host, whatever the options or the environment say. An instance with `policy` reads none of `FACTORIAL_ENABLE_WRITES`, `FACTORIAL_DISABLED_TOOLS` or `FACTORIAL_AUDIT_LOG`, so tenants in one process can have different settings. Without `policy` the instance uses the environment, like the MCP server. Each call runs in a scope of its own, so a call made from inside another instance's call never inherits its policy, sink or redactor, and every audit record is redacted as a whole with the instance's own key before the sink sees it. The limits (`FACTORIAL_TIMEOUT_MS`, ...) are still read from the environment and apply to every gateway in the process. Per-user and per-tenant authorization is the host's job.
 - **Result format.** A successful `callTool` result has `structuredContent` and one text block: a short summary, a blank line, and the same data as compact JSON, as the MCP specification recommends (many clients read only the text). The JSON is built from the redacted result, so it holds exactly `structuredContent`. An error result has only its text (a batch in which every row failed also keeps its outcome per row in `structuredContent`), and, when the upstream API answered with an HTTP error, `failure: { httpStatus, requestId? }`: the status, and the vendor's request id from a response header (`REQUEST_ID_HEADERS` in `src/errors.ts`) only when it is a hex id of 8 to 64 characters (one run of hex digits, or groups of four or more joined by single hyphens, as in a UUID) and does not hold the shape of a personal number. A host can count failures from it without reading their text. Never the response body, the vendor's error code or message.
 - **Answers in a fixed form.** A tool that declares an output form (`outputSchema` in the catalog and on `gateway.tools`, JSON Schema with an object root) returns its data as `structuredContent` in exactly that form: amounts as decimal strings with exactly two decimals and an ISO 4217 currency code (or integers in minor units, named so, also for a currency with 0 or 3 decimals), dates as ISO 8601, a value the vendor did not give as `null`. A host can list the form to its clients and check each answer against it. Over MCP the server checks the answer itself before it sends `structuredContent`; one that does not fit is never refused, it goes on as text only behind a note that the call succeeded, marked as an error for the protocol only (a client with the form refuses a successful answer without `structuredContent`). Every Factorial tool has a form.
 - **Act as a person.** A host that has verified the person a call is made for passes `actAs: { email, name? }` in the call context (`src/act-as.ts`). A handler reads it with `currentActAs()` and makes the call's changes as the person's own user in the system, found by that email (a header or a user field, as the vendor documents it). When the person has no single active user there, or the key may not act for others, the handler throws `ActAsRefusedError` and the result is an error with `actAsRefused` (`no_user`, `not_permitted`) and a fixed text: a change is never made as the key's own user instead. A malformed `actAs` refuses the call (`invalid`) before anything is sent. In this server every request goes with the company token; the "self" and "team" tools use `actAs` to find the person's employee and bind the call to it (see [People and teams](#people-and-teams)). The server adds the email to no audit record, text or field of its own. Only an absent `actAs` means no person (`null` is refused). Without `actAs` a "self" or "team" tool uses the token's own employee, which only a user token has; with a company token it is refused (`no_user`).
@@ -276,9 +287,9 @@ accepts only printable ASCII (0x21-0x7E) of at least 16 characters, checked
 before anything is built from the key. As a cheap first filter it also
 refuses a key that shares a piece of 6 characters with a string literal in
 `src/` (`src/fixed-corpus.generated.ts`, kept up to date by a test). The
-refusal is a fixed text that never repeats the key. The standalone MCP server applies the same redaction to errors
-and audit records on a best-effort basis; its successful results are passed
-on as the API returned them.
+refusal is a fixed text that never repeats the key. The standalone MCP server applies the same redaction to errors,
+audit records and successful results (as data, keys included), and withholds
+a result that still holds the token, on a best-effort basis.
 
 ## Security model
 

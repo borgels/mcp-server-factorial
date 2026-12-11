@@ -213,9 +213,20 @@ const SAMPLE_INPUTS: Record<string, GatewayJsonObject> = {
   clock_in: { locationType: 'office' },
   clock_out: {},
   create_clock_record: { employeeId: 'e1', ...CLOCK },
-  create_my_clock_record: CLOCK,
   update_clock_record: { recordId: 'r1', clockOut: '2099-01-07T17:00:00+01:00' },
-  update_my_clock_record: { recordId: 'r1', clockOut: '2099-01-07T17:00:00+01:00' },
+  request_my_clock_record: { ...CLOCK, reason: 'Forgot to clock in' },
+  request_my_clock_correction: { recordId: 'r1', clockOut: '2099-01-07T17:00:00+01:00' },
+  list_my_clock_requests: { pendingOnly: true },
+  list_team_clock_requests: {},
+  list_overtime_requests: { status: 'pending' },
+  list_team_overtime_requests: {},
+  approve_overtime_request: { requestId: 'o2' },
+  reject_overtime_request: { requestId: 'o2', reason: 'Not agreed' },
+  approve_team_overtime_request: { requestId: 'o2' },
+  reject_team_overtime_request: { requestId: 'o2', reason: 'Not agreed' },
+  request_my_overtime: { date: '2099-01-07', hours: '1.5' },
+  list_holidays: PERIOD,
+  list_my_holidays: PERIOD,
   list_planned_shifts: PERIOD,
   list_my_planned_shifts: PERIOD,
   list_team_planned_shifts: PERIOD,
@@ -261,6 +272,7 @@ const fakeFactorial = async (input: string | URL | Request, init?: RequestInit) 
     if (path.startsWith('attendance/shifts/')) return Response.json({ id, employee_id: '1' });
     if (path.startsWith('shift_management/shifts/')) return Response.json({ id, employee_id: '2', start_at: '2099-01-07T08:00:00Z' });
     if (path.startsWith('tasks/tasks/')) return Response.json({ id, assignee_ids: [1] });
+    if (path.startsWith('attendance/overtime_requests/')) return Response.json({ id, employee_id: '2', status: 'pending' });
     if (path.startsWith('employees/employees/')) return Response.json({ id, full_name: 'Ana Blanco', manager_id: 2 });
   }
   return page([]);
@@ -273,16 +285,17 @@ describe('tool catalog', () => {
     expect(self).toEqual(
       [
         'get_my_profile', 'list_my_leaves', 'request_my_leave', 'cancel_my_leave', 'list_my_balances',
-        'list_my_clock_records', 'my_clock_status', 'clock_in', 'clock_out', 'create_my_clock_record',
-        'update_my_clock_record', 'list_my_planned_shifts', 'list_my_documents', 'list_my_tasks', 'create_my_task',
-        'set_my_task_status',
+        'list_my_clock_records', 'my_clock_status', 'clock_in', 'clock_out', 'request_my_clock_record',
+        'request_my_clock_correction', 'list_my_clock_requests', 'request_my_overtime', 'list_my_holidays',
+        'list_my_planned_shifts', 'list_my_documents', 'list_my_tasks', 'create_my_task', 'set_my_task_status',
       ].sort(),
     );
     expect(team).toEqual(
       [
         'list_my_team', 'list_team_leaves', 'approve_team_leave', 'reject_team_leave', 'list_team_balances',
         'list_team_clock_records', 'team_worked_time', 'list_team_planned_shifts', 'create_team_planned_shift',
-        'delete_team_planned_shift',
+        'delete_team_planned_shift', 'list_team_clock_requests', 'list_team_overtime_requests',
+        'approve_team_overtime_request', 'reject_team_overtime_request',
       ].sort(),
     );
     for (const entry of factorialToolCatalog) {

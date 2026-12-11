@@ -31,14 +31,26 @@ export const employeeShape = z.strictObject({
   seniorityDate: date(),
   terminatedOn: date(),
   isTerminating: z.boolean().nullable(),
+  managerName: z.string().nullable(),
+  locationName: z.string().nullable(),
 });
 
-export function employeeView(row: Row): z.infer<typeof employeeShape> {
+/** Names looked up once per call: employees by id (and by access id, for document signees), workplaces by id. */
+export interface Names {
+  readonly employees?: ReadonlyMap<string, string>;
+  readonly locations?: ReadonlyMap<string, string>;
+}
+
+function nameOf(map: ReadonlyMap<string, string> | undefined, id: string | null): string | null {
+  return id === null ? null : (map?.get(id) ?? null);
+}
+
+export function employeeView(row: Row, names: Names = {}): z.infer<typeof employeeShape> {
   return {
     id: idOf(row.id) ?? '',
     fullName: fullName(row),
     preferredName: text(row.preferred_name),
-    workEmail: text(row.email) ?? text(row.login_email),
+    workEmail: text(row.email),
     active: bool(row.active),
     managerId: idOf(row.manager_id),
     timeoffManagerId: idOf(row.timeoff_manager_id),
@@ -49,6 +61,8 @@ export function employeeView(row: Row): z.infer<typeof employeeShape> {
     seniorityDate: isoDate(row.seniority_calculation_date),
     terminatedOn: isoDate(row.terminated_on),
     isTerminating: bool(row.is_terminating),
+    managerName: nameOf(names.employees, idOf(row.manager_id)),
+    locationName: nameOf(names.locations, idOf(row.location_id)),
   };
 }
 
@@ -65,7 +79,7 @@ export function memberView(row: Row): z.infer<typeof memberShape> {
   return {
     id: idOf(row.id) ?? '',
     fullName: fullName(row),
-    workEmail: text(row.email) ?? text(row.login_email),
+    workEmail: text(row.email),
     managerId: idOf(row.manager_id),
     locationId: idOf(row.location_id),
   };
@@ -85,13 +99,14 @@ export const leaveShape = z.strictObject({
   status: leaveStatus,
   daysTaken: z.number().nullable(),
   hours: z.string().regex(DECIMAL).nullable().describe('Hours the leave uses, as a decimal string, when Factorial counts it in hours.'),
+  createdAt: z.string().nullable().describe('When the leave was asked for or registered.'),
 });
 
 export function leaveStatusOf(row: Row): z.infer<typeof leaveStatus> {
   return row.approved === true ? 'approved' : row.approved === false ? 'rejected' : 'pending';
 }
 
-function centsToDecimal(value: unknown): string | null {
+export function centsToDecimal(value: unknown): string | null {
   const cents = num(value);
   if (cents === null || !Number.isInteger(cents)) return null;
   const sign = cents < 0 ? '-' : '';
@@ -112,12 +127,14 @@ export function leaveView(row: Row): z.infer<typeof leaveShape> {
     status: leaveStatusOf(row),
     daysTaken: num(row.days_taken),
     hours: centsToDecimal(row.hours_amount_in_cents),
+    createdAt: text(row.created_at),
   };
 }
 
 export const clockRecordShape = z.strictObject({
   id: z.string(),
   employeeId: z.string().nullable(),
+  employeeName: z.string().nullable(),
   date: date(),
   referenceDate: date(),
   clockIn: z.string().nullable(),
@@ -128,10 +145,11 @@ export const clockRecordShape = z.strictObject({
   observations: z.string().nullable(),
 });
 
-export function clockRecordView(row: Row): z.infer<typeof clockRecordShape> {
+export function clockRecordView(row: Row, names: Names = {}): z.infer<typeof clockRecordShape> {
   return {
     id: idOf(row.id) ?? '',
     employeeId: idOf(row.employee_id),
+    employeeName: nameOf(names.employees, idOf(row.employee_id)),
     date: isoDate(row.date),
     referenceDate: isoDate(row.reference_date),
     clockIn: text(row.clock_in),
@@ -146,6 +164,7 @@ export function clockRecordView(row: Row): z.infer<typeof clockRecordShape> {
 export const plannedShiftShape = z.strictObject({
   id: z.string(),
   employeeId: z.string().nullable(),
+  employeeName: z.string().nullable(),
   name: z.string().nullable(),
   state: z.string().nullable(),
   startAt: z.string().nullable(),
@@ -158,10 +177,11 @@ export const plannedShiftShape = z.strictObject({
   notes: z.string().nullable(),
 });
 
-export function plannedShiftView(row: Row): z.infer<typeof plannedShiftShape> {
+export function plannedShiftView(row: Row, names: Names = {}): z.infer<typeof plannedShiftShape> {
   return {
     id: idOf(row.id) ?? '',
     employeeId: idOf(row.employee_id),
+    employeeName: nameOf(names.employees, idOf(row.employee_id)),
     name: text(row.name) ?? text(row.default_shift_title),
     state: text(row.state),
     startAt: text(row.start_at),
@@ -177,24 +197,76 @@ export function plannedShiftView(row: Row): z.infer<typeof plannedShiftShape> {
 
 export const balanceShape = z.strictObject({
   employeeId: z.string().nullable(),
+  employeeName: z.string().nullable(),
   allowanceId: z.string().nullable(),
   allowance: z.string().nullable(),
-  year: z.number().nullable(),
-  totalDays: z.number().nullable(),
-  usedDays: z.number().nullable(),
-  availableDays: z.number().nullable(),
+  unit: z.enum(['days', 'hours']).nullable().describe('What the figures count: days or hours, as the allowance is set up.'),
+  cycleStart: date().describe('First day of the period the balance belongs to (it need not be the calendar year).'),
+  cycleEnd: date().describe('Last day of that period.'),
+  total: z.number().nullable().describe('Entitlement for the period, carry-over included.'),
+  used: z.number().nullable(),
+  available: z.number().nullable(),
+  carriedOver: z.number().nullable().describe('Carried over from earlier periods.'),
+  carryOverExpiresOn: date().describe('When the oldest unused carry-over expires, when Factorial gives what it takes to say.'),
+  scheduled: z.number().nullable().describe('Approved for later dates, not yet counted as used.'),
 });
 
-export function balanceView(row: Row, allowanceNames: Map<string, string>): z.infer<typeof balanceShape> {
+/** What the balances need from the allowances: name and unit. */
+export interface AllowanceInfo {
+  readonly name: string | null;
+  readonly unit: 'days' | 'hours' | null;
+}
+
+function cycleNow(row: Row): { start: string | null; end: string | null } {
+  const cycles = Array.isArray(row.cycles) ? (row.cycles as unknown[]) : [];
+  const today = new Date().toISOString().slice(0, 10);
+  const valid: Array<{ start: string; end: string }> = [];
+  for (const entry of cycles) {
+    const c = (entry && typeof entry === 'object' ? entry : {}) as Row;
+    const start = isoDate(c.start_at);
+    const end = isoDate(c.end_at);
+    if (start !== null && end !== null) valid.push({ start, end });
+  }
+  const current = valid.find(c => c.start <= today && today <= c.end) ?? valid[valid.length - 1];
+  return current ?? { start: null, end: null };
+}
+
+function carryOverExpiry(row: Row): string | null {
+  const entries = Array.isArray(row.cycle_carry_overs) ? (row.cycle_carry_overs as unknown[]) : [];
+  let earliest: string | null = null;
+  for (const entry of entries) {
+    const e = (entry && typeof entry === 'object' ? entry : {}) as Row;
+    const ended = isoDate(e.from_cycle_ending_on);
+    const months = num(e.expire_in_months);
+    if (ended === null || months === null || !Number.isInteger(months) || e.non_expire === true) continue;
+    const left = (num(e.total) ?? 0) - (num(e.taken) ?? 0) - (num(e.expired) ?? 0);
+    if (left <= 0) continue;
+    const day = new Date(`${ended}T00:00:00Z`);
+    day.setUTCMonth(day.getUTCMonth() + months);
+    const expires = day.toISOString().slice(0, 10);
+    if (earliest === null || expires < earliest) earliest = expires;
+  }
+  return earliest;
+}
+
+export function balanceView(row: Row, allowances: ReadonlyMap<string, AllowanceInfo>, names: Names = {}): z.infer<typeof balanceShape> {
   const allowanceId = idOf(row.allowance_id);
+  const info = allowanceId === null ? undefined : allowances.get(allowanceId);
+  const cycle = cycleNow(row);
   return {
     employeeId: idOf(row.employee_id),
+    employeeName: nameOf(names.employees, idOf(row.employee_id)),
     allowanceId,
-    allowance: allowanceId === null ? null : (allowanceNames.get(allowanceId) ?? null),
-    year: num(row.year),
-    totalDays: num(row.total_in_decimal) ?? num(row.total),
-    usedDays: num(row.used_days),
-    availableDays: num(row.available_days),
+    allowance: info?.name ?? null,
+    unit: info?.unit ?? null,
+    cycleStart: cycle.start,
+    cycleEnd: cycle.end,
+    total: num(row.total_in_decimal) ?? num(row.total),
+    used: num(row.used_days),
+    available: num(row.available_days),
+    carriedOver: num(row.accumulated_carry_over),
+    carryOverExpiresOn: carryOverExpiry(row),
+    scheduled: num(row.outstanding_units),
   };
 }
 
@@ -224,21 +296,28 @@ export const documentShape = z.strictObject({
   id: z.string(),
   filename: z.string().nullable(),
   employeeId: z.string().nullable(),
+  employeeName: z.string().nullable(),
   folderId: z.string().nullable(),
   createdAt: z.string().nullable(),
   signatureStatus: z.string().nullable(),
   isCompanyDocument: z.boolean().nullable(),
+  signees: z.array(z.strictObject({ accessId: z.string(), name: z.string().nullable() })).describe('Who is asked to sign it.'),
 });
 
-export function documentView(row: Row): z.infer<typeof documentShape> {
+export function documentView(row: Row, names: Names = {}, signeeNames?: ReadonlyMap<string, string>): z.infer<typeof documentShape> {
   return {
     id: idOf(row.id) ?? '',
     filename: text(row.filename),
     employeeId: idOf(row.employee_id),
+    employeeName: nameOf(names.employees, idOf(row.employee_id)),
     folderId: idOf(row.folder_id),
     createdAt: text(row.created_at),
     signatureStatus: text(row.signature_status),
     isCompanyDocument: bool(row.is_company_document),
+    signees: (Array.isArray(row.signees) ? row.signees : [])
+      .map(idOf)
+      .filter((id): id is string => id !== null)
+      .map(accessId => ({ accessId, name: signeeNames?.get(accessId) ?? null })),
   };
 }
 
@@ -266,41 +345,40 @@ export function taskView(row: Row): z.infer<typeof taskShape> {
   };
 }
 
-/** An amount as a decimal string with two decimals, never rounded: anything with more decimals is null. */
-export function decimalString(value: unknown): string | null {
-  if (typeof value === 'number') {
-    if (!Number.isFinite(value) || Math.abs(value) >= 1e15) return null;
-    const hundredths = Math.round(value * 100);
-    return Math.abs(value * 100 - hundredths) < 1e-6 ? (hundredths / 100).toFixed(2) : null;
-  }
-  if (typeof value !== 'string') return null;
-  const match = /^(-?\d+)(?:\.(\d{1,2}))?$/.exec(value.trim());
-  if (!match) return null;
-  return `${match[1]}.${(match[2] ?? '').padEnd(2, '0')}`;
-}
-
 export const expenseShape = z.strictObject({
   id: z.string(),
   employeeId: z.string().nullable(),
+  employeeName: z.string().nullable(),
   merchant: z.string().nullable(),
   category: z.string().nullable(),
-  amount: z.string().regex(DECIMAL).nullable(),
+  amount: z.string().regex(DECIMAL).nullable().describe('Total, as a decimal string (Factorial counts it in cents).'),
   currency: z.string().nullable(),
+  reimbursableAmount: z.string().regex(DECIMAL).nullable().describe('What is to be paid back to the employee, when any.'),
+  reimbursableCurrency: z.string().nullable(),
   status: z.string().nullable(),
   effectiveOn: date(),
   description: z.string().nullable(),
   paidAt: z.string().nullable(),
 });
 
-export function expenseView(row: Row): z.infer<typeof expenseShape> {
-  const currency = text(row.currency);
+function currencyCode(value: unknown): string | null {
+  const code = text(value);
+  return code && /^[A-Za-z]{3}$/.test(code) ? code.toUpperCase() : null;
+}
+
+export function expenseView(row: Row, names: Names = {}): z.infer<typeof expenseShape> {
+  const category = row.category && typeof row.category === 'object' && !Array.isArray(row.category) ? (row.category as Row) : {};
   return {
     id: idOf(row.id) ?? '',
     employeeId: idOf(row.employee_id),
+    employeeName: nameOf(names.employees, idOf(row.employee_id)),
     merchant: text(row.merchant_name) ?? text(row.user_merchant),
-    category: text(row.category),
-    amount: decimalString(row.amount),
-    currency: currency && /^[A-Za-z]{3}$/.test(currency) ? currency.toUpperCase() : null,
+    category: text(category.name),
+    // Factorial gives amounts as whole cents (OpenAPI 2026-10-01: "The total amount in cents").
+    amount: centsToDecimal(row.amount),
+    currency: currencyCode(row.currency),
+    reimbursableAmount: centsToDecimal(row.reimbursable_amount),
+    reimbursableCurrency: currencyCode(row.reimbursable_currency),
     status: text(row.status),
     effectiveOn: isoDate(row.effective_on),
     description: text(row.description),
@@ -314,4 +392,86 @@ export function listShape<T extends z.ZodType>(key: string, item: T) {
     [key]: z.array(item),
     truncated: z.boolean().describe('True when Factorial had more records than one call reads; narrow the filters.'),
   } as Record<string, z.ZodType>;
+}
+
+/** The tri-state decision Factorial gives as `approved` (true, false, null), in words; anything else is unknown. */
+export function decisionOf(row: Row): 'approved' | 'rejected' | 'pending' | 'unknown' {
+  if (!Object.prototype.hasOwnProperty.call(row, 'approved')) return 'unknown';
+  return row.approved === true ? 'approved' : row.approved === false ? 'rejected' : row.approved === null ? 'pending' : 'unknown';
+}
+
+export const clockRequestShape = z.strictObject({
+  id: z.string(),
+  employeeId: z.string().nullable(),
+  employeeName: z.string().nullable(),
+  requestType: z.string().nullable().describe('create_shift (add a worked period), update_shift (correct one) or delete_shift.'),
+  status: z.enum(['approved', 'rejected', 'pending', 'unknown']),
+  date: date(),
+  clockIn: z.string().nullable(),
+  clockOut: z.string().nullable(),
+  recordId: z.string().nullable().describe('The clock record the request is about, for a correction.'),
+  observations: z.string().nullable(),
+  decisionReason: z.string().nullable().describe("The approver's reason, once decided."),
+});
+
+export function clockRequestView(row: Row, names: Names = {}): z.infer<typeof clockRequestShape> {
+  return {
+    id: idOf(row.id) ?? '',
+    employeeId: idOf(row.employee_id),
+    employeeName: nameOf(names.employees, idOf(row.employee_id)),
+    requestType: text(row.request_type),
+    status: decisionOf(row),
+    date: isoDate(row.date) ?? isoDate(row.reference_date),
+    clockIn: text(row.clock_in),
+    clockOut: text(row.clock_out),
+    recordId: idOf(row.attendance_shift_id),
+    observations: text(row.observations),
+    decisionReason: text(row.reason),
+  };
+}
+
+export const overtimeShape = z.strictObject({
+  id: z.string(),
+  employeeId: z.string().nullable(),
+  employeeName: z.string().nullable(),
+  date: date(),
+  hours: z.string().regex(DECIMAL).nullable().describe('Overtime asked for, in hours as a decimal string.'),
+  status: z.string().nullable().describe('pending, approved or rejected, as Factorial gives it.'),
+  description: z.string().nullable(),
+  approverName: z.string().nullable(),
+  createdAt: z.string().nullable(),
+});
+
+export function overtimeView(row: Row, names: Names = {}): z.infer<typeof overtimeShape> {
+  return {
+    id: idOf(row.id) ?? '',
+    employeeId: idOf(row.employee_id),
+    employeeName: nameOf(names.employees, idOf(row.employee_id)),
+    date: isoDate(row.date),
+    hours: centsToDecimal(row.hours_amount_in_cents),
+    status: text(row.status),
+    description: text(row.description),
+    approverName: text(row.approver_full_name),
+    createdAt: text(row.created_at),
+  };
+}
+
+export const holidayShape = z.strictObject({
+  id: z.string(),
+  name: z.string().nullable(),
+  date: date(),
+  halfDay: z.string().nullable(),
+  locationId: z.string().nullable(),
+  locationName: z.string().nullable(),
+});
+
+export function holidayView(row: Row, names: Names = {}): z.infer<typeof holidayShape> {
+  return {
+    id: idOf(row.id) ?? '',
+    name: text(row.summary) ?? text(row.description),
+    date: isoDate(row.date),
+    halfDay: text(row.half_day),
+    locationId: idOf(row.location_id),
+    locationName: nameOf(names.locations, idOf(row.location_id)),
+  };
 }

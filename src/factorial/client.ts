@@ -36,8 +36,16 @@ export interface FactorialClientOptions {
    * the response is returned to the caller instead.
    */
   retryBudgetMs?: number;
-  /** Allow a base URL outside UPSTREAM_HOST_SUFFIXES (env FACTORIAL_ALLOW_CUSTOM_BASE_URL=true). */
+  /**
+   * Standalone server only: allow a base URL outside UPSTREAM_HOST_SUFFIXES (env FACTORIAL_ALLOW_CUSTOM_BASE_URL=true),
+   * and loopback http for local mocks. Ignored when `pinnedHosts` is set.
+   */
   allowCustomBaseUrl?: boolean;
+  /**
+   * Only Factorial's own hosts over https, exact host and default port: no custom host, no subdomain, no loopback. The
+   * gateway always sets it, so an embedded instance can send the token nowhere else.
+   */
+  pinnedHosts?: boolean;
   /** Injectable for tests. */
   sleep?: (ms: number) => Promise<void>;
 }
@@ -60,8 +68,8 @@ export const API_VERSION = '2026-10-01';
 export const API_PREFIX = `/api/${API_VERSION}/resources`;
 
 /**
- * Hosts the access token may be sent to (exact host): Factorial's production API and its demo environment. Loopback
- * http is always allowed for local mocks.
+ * Hosts the access token may be sent to (exact host, no subdomain): Factorial's production API and its demo
+ * environment. The standalone server also allows loopback http for local mocks; the gateway never does.
  */
 export const UPSTREAM_HOST_SUFFIXES: readonly string[] = ['api.factorialhr.com', 'api.eu2.demo.factorial.dev'];
 
@@ -174,10 +182,14 @@ export class FactorialClient implements UpstreamClient {
     const baseUrl = options.baseUrl ?? readEnvString('FACTORIAL_BASE_URL', credentialEnv) ?? DEFAULT_BASE_URL;
     {
       this.baseUrl = trimTrailingSlash(baseUrl);
-      assertSafeBaseUrl(
-        this.baseUrl,
-        options.allowCustomBaseUrl ?? readEnvBoolean('FACTORIAL_ALLOW_CUSTOM_BASE_URL', false),
-      );
+      if (options.pinnedHosts === true) {
+        assertPinnedBaseUrl(this.baseUrl);
+      } else {
+        assertSafeBaseUrl(
+          this.baseUrl,
+          options.allowCustomBaseUrl ?? readEnvBoolean('FACTORIAL_ALLOW_CUSTOM_BASE_URL', false),
+        );
+      }
     }
     this.fetchImpl = options.fetchImpl ?? fetch;
     this.timeoutMs = intOption('timeoutMs', options.timeoutMs, 'FACTORIAL_TIMEOUT_MS', 30_000, 1, MAX_TIMER_MS);
@@ -571,7 +583,7 @@ function assertSafeBaseUrl(baseUrl: string, allowCustomHost: boolean): void {
   if (
     UPSTREAM_HOST_SUFFIXES.length === 0 ||
     allowCustomHost ||
-    UPSTREAM_HOST_SUFFIXES.some(suffix => host === suffix || host.endsWith(`.${suffix}`))
+    UPSTREAM_HOST_SUFFIXES.includes(host)
   ) {
     return;
   }
@@ -581,6 +593,32 @@ function assertSafeBaseUrl(baseUrl: string, allowCustomHost: boolean): void {
     `Refusing to send the access token to that host: FACTORIAL_BASE_URL must be on ${UPSTREAM_HOST_SUFFIXES.join(', ')}. ` +
       'Set FACTORIAL_ALLOW_CUSTOM_BASE_URL=true to allow another host.',
   );
+}
+
+/**
+ * The gateway's rule: https, one of Factorial's own hosts exactly, the default port and no path but the root. Nothing
+ * else is ever accepted, whatever the options or the environment say.
+ */
+function assertPinnedBaseUrl(baseUrl: string): void {
+  let parsed: URL;
+  try {
+    parsed = new URL(baseUrl);
+  } catch {
+    throw new ConfigError('The base URL is not a valid URL.');
+  }
+  const exact =
+    parsed.protocol === 'https:' &&
+    parsed.username === '' &&
+    parsed.password === '' &&
+    parsed.port === '' &&
+    (parsed.pathname === '/' || parsed.pathname === '') &&
+    !baseUrl.includes('?') &&
+    !baseUrl.includes('#') &&
+    UPSTREAM_HOST_SUFFIXES.includes(parsed.hostname.toLowerCase());
+  if (!exact) {
+    // The value is not quoted: it is a configuration value.
+    throw new ConfigError(`Refusing to send the access token to that address: the base URL must be https://${UPSTREAM_HOST_SUFFIXES.join(' or https://')}.`);
+  }
 }
 
 function isLocalHost(hostname: string): boolean {

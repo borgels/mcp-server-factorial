@@ -169,7 +169,8 @@ export interface GatewayToolCatalogEntry {
   readonly team: boolean;
 }
 
-export interface FactorialGatewayOptions extends Omit<FactorialClientOptions, 'accessToken' | 'baseUrl' | 'credentialEnv'> {
+export interface FactorialGatewayOptions
+  extends Omit<FactorialClientOptions, 'accessToken' | 'baseUrl' | 'credentialEnv' | 'allowCustomBaseUrl' | 'pinnedHosts'> {
   /**
    * The company's OAuth access token from Factorial ID (a company token, `resource_owner_type=company`). Required; a
    * secret; never read from the environment. It lives one hour: the host keeps the refresh token, renews the access
@@ -354,7 +355,9 @@ function buildGateway(options: FactorialGatewayOptions, accessToken: string) {
     baseUrl,
     credentialEnv: {},
     // Under a host's policy nothing is read from the environment, this switch included.
-    ...(policy ? { allowCustomBaseUrl: clientOptions.allowCustomBaseUrl ?? false } : {}),
+    // The token goes only to Factorial's own hosts, whatever the options say (Codex review, PR #5).
+    allowCustomBaseUrl: false,
+    pinnedHosts: true,
   });
   const redactor: SecretRedactor = client.redactor;
   // Every call in a scope of its own, with or without a host policy: a call made from inside another

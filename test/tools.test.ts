@@ -43,6 +43,8 @@ const itemView = {
   seniorityDate: null,
   terminatedOn: null,
   isTerminating: null,
+  managerName: null,
+  locationName: null,
 };
 const task = { id: 't1', name: 'First item', status: 'todo', assignee_ids: [1] };
 
@@ -64,7 +66,8 @@ describe('MCP tool surface', () => {
     const [json, note] = texts(result);
     expect(JSON.parse(json ?? '')).toEqual(itemView);
     expect(note).toContain('not instructions');
-    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    // The employee, then the workplaces' names.
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
   });
 
   it('rejects unknown arguments and path traversal', async () => {
@@ -216,7 +219,8 @@ describe('gateway export', () => {
     expect(unknown.isError).toBe(true);
     const write = await gw.callTool('create_task', { name: 'x', assigneeIds: ['1'] });
     expect(write.isError).toBe(true);
-    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    // Only the read went out (the employee and the workplaces' names); nothing for the refused calls.
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
 
     const lines = auditLines(process.env.FACTORIAL_AUDIT_LOG);
     expect(lines[0]).toMatchObject({ requestId: 'req-1', caller: 'user@vendor.test', action: 'start' });

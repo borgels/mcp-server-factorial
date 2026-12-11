@@ -10,8 +10,8 @@ import { currentActAs } from './policy.js';
  * that needs the whole list reads at most MAX_PAGES pages and says so in its answer when there was more.
  *
  * The person (src/act-as.ts): the host gives the verified email of the person it makes the call for. Their employee is
- * the one active employee whose work email or login email is that address, compared case-insensitively. No employee, or
- * more than one, refuses the call (ActAsRefusedError('no_user')): a tool for "my" or "my team's" data never falls back
+ * the one active employee whose company communications email is that address, compared case-insensitively, found by a
+ * complete lookup. No employee, more than one, or a lookup that was cut short refuses the call (ActAsRefusedError('no_user')): a tool for "my" or "my team's" data never falls back
  * to the whole company. Without actAs (the standalone server with a user token) the token's own employee is used, as
  * GET api_public/credentials gives it, and a company token without an employee refuses the call the same way.
  */
@@ -53,7 +53,9 @@ export async function listAll(
     for (const entry of data) rows.push(asObject(entry));
     const meta = asObject(answer.meta);
     const next = typeof meta.end_cursor === 'string' && meta.end_cursor !== '' ? meta.end_cursor : undefined;
-    if (meta.has_next_page !== true || next === undefined || next === after) return { rows, truncated: false };
+    if (meta.has_next_page !== true) return { rows, truncated: false };
+    // Factorial says there is more but gives no new cursor: the list cannot be read in full, and is said to be cut.
+    if (next === undefined || next === after) return { rows, truncated: true };
     after = next;
   }
   return { rows, truncated: true };
@@ -100,6 +102,18 @@ export async function credentials(client: UpstreamClient): Promise<Row> {
   return asObject(data[0]);
 }
 
+/**
+ * The active employees whose company communications email is the person's address. The lookup must be complete: a
+ * truncated answer refuses (ActAsRefusedError('no_user')) rather than miss a second match on a later page. Only an
+ * employee Factorial says is active (`active === true`) counts. The login email is not used: it can be private.
+ */
+async function employeesWithEmail(client: UpstreamClient, email: string): Promise<string[]> {
+  const { rows, truncated } = await listAll(client, 'employees/employees', { 'emails[]': [email], only_active: true });
+  if (truncated) throw new ActAsRefusedError('no_user');
+  const matches = rows.filter(row => row.active === true && sameEmail(row.email, email));
+  return [...new Set(matches.map(row => idOf(row.id)).filter((id): id is string => id !== null))];
+}
+
 /** The employee id of the person the call is made for. Refuses (ActAsRefusedError) rather than guess. */
 export async function myEmployeeId(client: UpstreamClient): Promise<string> {
   const actAs = currentActAs();
@@ -108,13 +122,23 @@ export async function myEmployeeId(client: UpstreamClient): Promise<string> {
     if (own === null) throw new ActAsRefusedError('no_user');
     return own;
   }
-  const { rows } = await listAll(client, 'employees/employees', { 'emails[]': [actAs.email], only_active: true }, 2);
-  const matches = rows.filter(
-    row => row.active !== false && (sameEmail(row.email, actAs.email) || sameEmail(row.login_email, actAs.email)),
-  );
-  const ids = [...new Set(matches.map(row => idOf(row.id)).filter((id): id is string => id !== null))];
+  const ids = await employeesWithEmail(client, actAs.email);
   if (ids.length !== 1) throw new ActAsRefusedError('no_user');
   return ids[0] as string;
+}
+
+/**
+ * For a company-wide change that must never be about the person themselves (deciding or deleting their own leave,
+ * changing their own manager): the person's employee id when the host gave actAs and the person is an employee,
+ * undefined when the host gave none or the person is no employee (an HR person outside Factorial). More than one match,
+ * or a lookup that could not be completed, refuses: then it cannot be shown that the change is not about the person.
+ */
+export async function callerEmployeeId(client: UpstreamClient): Promise<string | undefined> {
+  const actAs = currentActAs();
+  if (actAs === undefined) return undefined;
+  const ids = await employeesWithEmail(client, actAs.email);
+  if (ids.length > 1) throw new ActAsRefusedError('no_user');
+  return ids[0];
 }
 
 export interface Team {
@@ -136,10 +160,12 @@ export async function myTeam(client: UpstreamClient): Promise<Team> {
     listAll(client, 'employees/employees', { only_active: true }),
     listAll(client, 'teams/teams'),
   ]);
+  // A team read only in part could leave out who leads whom; refuse rather than act on part of it.
+  if (employees.truncated || teams.truncated) throw new RefusedChangeError('the team could not be read in full');
   const active = new Map<string, Row>();
   for (const row of employees.rows) {
     const id = idOf(row.id);
-    if (id !== null && row.active !== false) active.set(id, row);
+    if (id !== null && row.active === true) active.set(id, row);
   }
   const members = new Set<string>();
   for (const [id, row] of active) {
