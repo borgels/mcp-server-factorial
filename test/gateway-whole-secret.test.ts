@@ -4,7 +4,7 @@
 // each of its forms, is still removed, and audit records still have every piece of it redacted.
 import { describe, expect, it } from 'vitest';
 import { FRAGMENT_LENGTH, redactDeep, SecretRedactor } from '../src/errors.js';
-import { createExampleGateway } from '../src/gateway.js';
+import { createFactorialGateway } from '../src/gateway.js';
 import { BASE } from './helpers.js';
 
 /** Vendor-like keys that our own texts share nothing with. The second has a quote, a backslash and a slash. */
@@ -16,9 +16,9 @@ const MARKER = '‹redacted›';
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
-function gatewayFor(apiKey: string, body: unknown, records?: unknown[]) {
-  return createExampleGateway({
-    apiKey,
+function gatewayFor(accessToken: string, body: unknown, records?: unknown[]) {
+  return createFactorialGateway({
+    accessToken,
     baseUrl: BASE,
     maxAttempts: 1,
     fetchImpl: async () => json(body),
@@ -81,7 +81,7 @@ describe('the whole key', () => {
       const escaped = JSON.stringify(key).slice(1, -1);
       const body = {
         raw: `before ${key} after`,
-        url: `https://shop.example/?k=${encoded}`,
+        url: `https://shop.factorial/?k=${encoded}`,
         json: JSON.stringify({ k: key }),
         [key]: 1,
         deeper: [{ value: key }],
@@ -90,7 +90,7 @@ describe('the whole key', () => {
       expect(result.isError).toBeUndefined();
       expect(result.structuredContent).toEqual({
         raw: `before ${MARKER} after`,
-        url: `https://shop.example/?k=${MARKER}`,
+        url: `https://shop.factorial/?k=${MARKER}`,
         json: `{"k":"${MARKER}"}`,
         [MARKER]: 1,
         deeper: [{ value: MARKER }],
