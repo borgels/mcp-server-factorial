@@ -40,3 +40,8 @@ After the security and value reviews of the first pull request:
   Balances: unit, period, carry-over and its expiry, scheduled. Lists name the employees; employees name their manager
   and workplace; leaves say when they were asked for; documents give their signees and filter on signature status; job
   postings count their applications; the shift plan takes in the last day of the period.
+- Nobody makes themselves the manager or time-off manager of an employee through `update_employee`; without a person
+  from the host, the token's own employee (a user token) counts as the person for the checks on one's own requests. A
+  correction to one end of a clock record is checked together with the other end. The absence summary subtracts a
+  holiday only for the people at its workplace and hides the count of waiting requests below three people. A leave
+  whose status Factorial does not give is `unknown`, never `pending`. Balances take their period at the reference date.

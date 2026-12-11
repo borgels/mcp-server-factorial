@@ -135,7 +135,8 @@ export async function myEmployeeId(client: UpstreamClient): Promise<string> {
  */
 export async function callerEmployeeId(client: UpstreamClient): Promise<string | undefined> {
   const actAs = currentActAs();
-  if (actAs === undefined) return undefined;
+  // Without a person from the host: the token's own employee, if it is a user token (a company token has none).
+  if (actAs === undefined) return idOf((await credentials(client)).employee_id) ?? undefined;
   const ids = await employeesWithEmail(client, actAs.email);
   if (ids.length > 1) throw new ActAsRefusedError('no_user');
   return ids[0];

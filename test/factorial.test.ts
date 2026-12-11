@@ -33,7 +33,7 @@ function factorial(handler: Handler) {
     const path = url.pathname.slice(PREFIX.length);
     const method = init?.method ?? 'GET';
     calls.push({ method, path, url, body: init?.body ? JSON.parse(String(init.body)) : undefined });
-    const answer = handler(path, url, init);
+    const answer = handler(path, url, init) ?? (path === 'api_public/credentials' ? page([{ company_id: 7 }]) : undefined);
     if (answer instanceof Response) return answer;
     if (answer === undefined) return Response.json({ message: 'no stub' }, { status: 404 });
     return Response.json(answer);
@@ -553,25 +553,36 @@ describe('the review of PR #5 (Codex and the value review)', () => {
       { id: 'c', employee_id: 4, start_on: '2099-03-09', finish_on: '2099-03-09', approved: true },
       { id: 'd', employee_id: 5, start_on: '2099-03-09', finish_on: '2099-03-09', approved: null },
     ];
+    const people = [
+      { id: 2, location_id: 'madrid' },
+      { id: 3, location_id: 'madrid' },
+      { id: 4, location_id: 'lisboa' },
+      { id: 5, location_id: 'lisboa' },
+    ];
     const { gw, calls } = factorial(path => {
       if (path === 'timeoff/leaves') return page(leaves);
-      if (path === 'holidays/company_holidays') return page([{ id: 'h', date: '2099-03-04' }]);
+      if (path === 'employees/employees') return page(people);
+      // A holiday everywhere on the 4th, and one in Lisbon only on the 9th: it is no working day for employee 4 only.
+      if (path === 'holidays/company_holidays') return page([{ id: 'h', date: '2099-03-04' }, { id: 'l', date: '2099-03-09', location_id: 'lisboa' }]);
       return undefined;
     });
     const result = await gw.callTool('absence_summary', { from: '2099-03-01', to: '2099-03-31' });
-    // 2-6 March is five weekdays less the holiday on the 4th: 4; the half day: 0.5; the 9th: 1.
+    // 2-6 March is five weekdays less the holiday on the 4th: 4; the half day: 0.5; the 9th is Lisbon's holiday: 0.
+    // One person waits for an answer: fewer than three, so that count is hidden too.
     expect(result.structuredContent).toEqual({
       from: '2099-03-01',
       to: '2099-03-31',
       approvedLeaves: 3,
-      pendingLeaves: 1,
+      pendingLeaves: null,
       peopleWithLeave: 3,
-      workingDaysAbsent: 5.5,
-      holidaysSubtracted: 1,
+      workingDaysAbsent: 4.5,
+      holidaysSubtracted: 2,
       truncated: false,
     });
     expect(calls.find(call => call.path === 'timeoff/leaves')?.url.searchParams.get('type_is_workable')).toBe('false');
-    const small = factorial(path => (path === 'timeoff/leaves' ? page(leaves.slice(0, 2)) : path === 'holidays/company_holidays' ? page([]) : undefined));
+    const small = factorial(path =>
+      path === 'timeoff/leaves' ? page(leaves.slice(0, 2)) : path === 'holidays/company_holidays' ? page([]) : path === 'employees/employees' ? page(people) : undefined,
+    );
     const hidden = (await small.gw.callTool('absence_summary', { from: '2099-03-01', to: '2099-03-31' })).structuredContent as Record<string, unknown>;
     expect([hidden.approvedLeaves, hidden.peopleWithLeave, hidden.workingDaysAbsent]).toEqual([null, null, null]);
   });
@@ -670,5 +681,45 @@ describe('the standalone MCP server', () => {
     });
     const result = await mcpClient.callTool({ name: 'factorial_get_employee', arguments: { employeeId: 'e1' } });
     expect(JSON.stringify(result)).not.toContain('test-api-key');
+  });
+});
+
+describe('the second review of PR #5', () => {
+  it('never lets the person make themselves the manager of an employee, nor change their own record', async () => {
+    const { gw, writes } = factorial(company());
+    const inputs: Array<Record<string, string>> = [{ employeeId: '2', managerId: '1' }, { employeeId: '2', timeoffManagerId: '1' }, { employeeId: '1', phoneNumber: '600000000' }];
+    for (const input of inputs) {
+      const result = await gw.callTool('update_employee', input, { actAs: { email: ME } });
+      expect(result.isError, JSON.stringify(input)).toBe(true);
+    }
+    expect(writes()).toEqual([]);
+  });
+
+  it("knows the token's own employee without a person from the host, and refuses deciding their own leave", async () => {
+    const { gw, writes } = factorial(path =>
+      path === 'api_public/credentials'
+        ? page([{ company_id: 7, employee_id: 1 }])
+        : path === 'timeoff/leaves/l1'
+          ? { id: 'l1', employee_id: 1, approved: null, start_on: future }
+          : undefined,
+    );
+    expect((await gw.callTool('approve_leave', { leaveId: 'l1' })).isError).toBe(true);
+    expect(writes()).toEqual([]);
+  });
+
+  it('checks a correction together with the end it does not change', async () => {
+    const shift = { id: 's1', employee_id: 1, date: '2099-03-02', clock_in: '08:00', clock_out: '16:00' };
+    const { gw, writes } = factorial(company(path => (path === 'attendance/shifts/s1' ? shift : undefined)));
+    const own = await gw.callTool('request_my_clock_correction', { recordId: 's1', clockOut: '2099-03-02T07:00:00+01:00' }, { actAs: { email: ME } });
+    expect(own.isError).toBe(true);
+    const hr = await gw.callTool('update_clock_record', { recordId: 's1', clockIn: '2099-03-02T17:00:00+01:00' });
+    expect(hr.isError).toBe(true);
+    expect(writes()).toEqual([]);
+  });
+
+  it('says unknown, not pending, for a leave whose status Factorial did not give', async () => {
+    const { gw } = factorial(path => (path === 'timeoff/leaves' ? page([{ id: 'x', employee_id: 2, start_on: future }]) : undefined));
+    const result = await gw.callTool('list_leaves', {});
+    expect((result.structuredContent as { leaves: Array<{ status: string }> }).leaves[0]?.status).toBe('unknown');
   });
 });

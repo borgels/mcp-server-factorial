@@ -8,6 +8,7 @@ import {
   credentials,
   fullName,
   idOf,
+  isoDate,
   listAll,
   myEmployeeId,
   myTeam,
@@ -256,27 +257,44 @@ export const MIN_GROUP = 3;
 /**
  * Absence without names or types: leaves of types that are not worked time (Factorial's `type_is_workable=false`),
  * how many people were away, and the working days the approved leaves cover within the period: Monday to Friday, less
- * the company's holidays in Factorial (for every workplace), a half day as 0.5. Not the company's own work calendar.
+ * the company's full-day holidays in Factorial for each person's own workplace, a half day as 0.5. Not the company's own work calendar.
  */
 export async function absenceSummary(client: UpstreamClient, input: { from: string; to: string }) {
   checkPeriod(input, 400);
-  const [leaves, holidayRows] = await Promise.all([
+  const [leaves, holidayRows, employees] = await Promise.all([
     listAll(client, 'timeoff/leaves', { from: input.from, to: input.to, include_pending: true, type_is_workable: false }, 50),
     listAll(client, 'holidays/company_holidays', { start_at: input.from, end_at: input.to }, 10),
+    listAll(client, 'employees/employees', {}, 50),
   ]);
-  // A day that is a full holiday at every workplace that has holidays is not a working day for anyone.
-  const holidayDays = new Set<string>();
+  // A full-day holiday belongs to one workplace (or, without one, to all): it is not a working day for the people there.
+  const everywhere = new Set<string>();
+  const byLocation = new Map<string, Set<string>>();
   for (const row of holidayRows.rows) {
     const day = text(row.date)?.slice(0, 10);
-    if (day && !text(row.half_day)) holidayDays.add(day);
+    if (!day || text(row.half_day)) continue;
+    const location = idOf(row.location_id);
+    if (location === null) everywhere.add(day);
+    else byLocation.set(location, (byLocation.get(location) ?? new Set<string>()).add(day));
   }
+  const locationOf = new Map(employees.rows.map(row => [idOf(row.id) ?? '', idOf(row.location_id)]));
+  const isHoliday = (employee: string | null, day: string) => {
+    if (everywhere.has(day)) return true;
+    const location = employee === null ? null : (locationOf.get(employee) ?? null);
+    return location !== null && (byLocation.get(location)?.has(day) ?? false);
+  };
+  const holidayCount = everywhere.size + [...byLocation.values()].reduce((n, days) => n + days.size, 0);
   let approved = 0;
   let pending = 0;
   let days = 0;
   const people = new Set<string>();
+  const waiting = new Set<string>();
   for (const row of leaves.rows) {
     const status = decisionOf(row);
-    if (status === 'pending') pending += 1;
+    if (status === 'pending') {
+      pending += 1;
+      const employee = idOf(row.employee_id);
+      if (employee) waiting.add(employee);
+    }
     if (status !== 'approved') continue;
     const start = text(row.start_on)?.slice(0, 10);
     if (!isValidDay(start)) continue;
@@ -291,20 +309,22 @@ export async function absenceSummary(client: UpstreamClient, input: { from: stri
     const half = text(row.half_day) !== null && start === finish;
     for (let day = from; day <= to; day = nextDay(day)) {
       const weekday = new Date(`${day}T00:00:00Z`).getUTCDay();
-      if (weekday === 0 || weekday === 6 || holidayDays.has(day)) continue;
+      if (weekday === 0 || weekday === 6 || isHoliday(employee, day)) continue;
       days += half ? 0.5 : 1;
     }
   }
   const small = people.size > 0 && people.size < MIN_GROUP;
+  // The waiting requests are a group of their own: fewer than MIN_GROUP people are not counted either.
+  const fewWaiting = waiting.size > 0 && waiting.size < MIN_GROUP;
   return {
     from: input.from,
     to: input.to,
     approvedLeaves: small ? null : approved,
-    pendingLeaves: pending,
+    pendingLeaves: fewWaiting ? null : pending,
     peopleWithLeave: small ? null : people.size,
     workingDaysAbsent: small ? null : days,
-    holidaysSubtracted: holidayDays.size,
-    truncated: leaves.truncated || holidayRows.truncated,
+    holidaysSubtracted: holidayCount,
+    truncated: leaves.truncated || holidayRows.truncated || employees.truncated,
   };
 }
 
@@ -381,8 +401,14 @@ export async function updateEmployee(client: UpstreamClient, input: EmployeeUpda
   if (input.managerId === input.employeeId || input.timeoffManagerId === input.employeeId) {
     throw new RefusedChangeError('an employee cannot be their own manager');
   }
-  if ((await callerEmployeeId(client)) === input.employeeId) {
+  const caller = await callerEmployeeId(client);
+  if (caller !== undefined && caller === input.employeeId) {
     throw new RefusedChangeError('you cannot change your own employee record here');
+  }
+  // The manager and time-off manager decide a team in Factorial, and so a team lead's reach here: nobody makes
+  // themselves anyone's manager through this tool.
+  if (caller !== undefined && (input.managerId === caller || input.timeoffManagerId === caller)) {
+    throw new RefusedChangeError('you cannot make yourself the manager of an employee here');
   }
   const answer = record(await client.put(`${P}/employees/employees/${encodePathParam(input.employeeId, 'employeeId')}`, body));
   return employeeView(answer);
@@ -566,7 +592,7 @@ async function balancesFor(client: UpstreamClient, employees: string[] | undefin
     truncated ||= stats.truncated;
   }
   const names = withNames ? await namesFor(client, rows) : {};
-  return { balances: rows.map(row => balanceView(row, info, names)), truncated };
+  return { balances: rows.map(row => balanceView(row, info, names, referenceDate)), truncated };
 }
 
 export async function listBalances(client: UpstreamClient, input: { employeeId?: string; referenceDate?: string }) {
@@ -757,6 +783,27 @@ export interface ClockRecordChange {
   observations?: string;
 }
 
+/**
+ * A change to one end of a clock record, checked together with the other end as the record has it: the clock-out must
+ * still come after the clock-in. Factorial gives a record's times as the local time of day ("08:30") next to its date;
+ * a new time is read as its own local date and time of day (the part before the offset).
+ */
+function checkCombined(current: Row, clockIn?: string, clockOut?: string): void {
+  if (clockIn !== undefined && clockOut !== undefined) return;
+  const day = isoDate(current.date) ?? isoDate(current.reference_date);
+  const local = (value: string) => ({ day: value.slice(0, 10), time: value.slice(11, 16) });
+  const kept = (value: unknown) => {
+    const time = typeof value === 'string' && /^\d{2}:\d{2}/.test(value) ? value.slice(0, 5) : null;
+    return time !== null && day !== null ? { day, time } : null;
+  };
+  const start = clockIn !== undefined ? local(clockIn) : kept(current.clock_in);
+  const end = clockOut !== undefined ? local(clockOut) : kept(current.clock_out);
+  if (start === null || end === null) return;
+  if (`${end.day}T${end.time}` <= `${start.day}T${start.time}`) {
+    throw new RefusedChangeError('the clock-out time is not after the clock-in time');
+  }
+}
+
 export async function updateClockRecord(client: UpstreamClient, input: ClockRecordChange) {
   const body: Row = { id: input.recordId };
   if (input.clockIn !== undefined) body.clock_in = input.clockIn;
@@ -764,6 +811,9 @@ export async function updateClockRecord(client: UpstreamClient, input: ClockReco
   if (input.observations !== undefined) body.observations = input.observations;
   if (Object.keys(body).length === 1) throw new RefusedChangeError('no field to change was given');
   checkTimes(input.clockIn, input.clockOut);
+  if (input.clockIn === undefined || input.clockOut === undefined) {
+    checkCombined(record(await client.get(`${P}/attendance/shifts/${encodePathParam(input.recordId, 'recordId')}`)), input.clockIn, input.clockOut);
+  }
   return clockRecordView(record(await client.put(`${P}/attendance/shifts/${encodePathParam(input.recordId, 'recordId')}`, body)));
 }
 
@@ -799,6 +849,7 @@ export async function requestMyClockCorrection(client: UpstreamClient, input: Cl
   const me = await myEmployeeId(client);
   const current = record(await client.get(`${P}/attendance/shifts/${encodePathParam(input.recordId, 'recordId')}`));
   if (idOf(current.employee_id) !== me) throw new RefusedChangeError('that clock record is not yours');
+  checkCombined(current, input.clockIn, input.clockOut);
   const body: Row = {
     employee_id: me,
     request_type: 'update_shift',

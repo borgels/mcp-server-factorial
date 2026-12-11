@@ -858,6 +858,7 @@ export const FIXED_CORPUS: readonly string[] = [
   "you cannot change your own employee record here",
   "you cannot decide on your own leave",
   "you cannot decide on your own overtime",
+  "you cannot make yourself the manager of an employee here",
   "your own leave is withdrawn with cancel_my_leave",
   "zod/v4",
   "‹redacted›",

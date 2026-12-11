@@ -315,7 +315,7 @@ export const FACTORIAL_TOOLS: ToolDefinition[] = [
       from: z.string(),
       to: z.string(),
       approvedLeaves: z.number().nullable(),
-      pendingLeaves: z.number(),
+      pendingLeaves: z.number().nullable(),
       peopleWithLeave: z.number().nullable(),
       workingDaysAbsent: z.number().nullable(),
       holidaysSubtracted: z.number().describe('Company holidays in the period that were not counted.'),
@@ -324,7 +324,11 @@ export const FACTORIAL_TOOLS: ToolDefinition[] = [
     annotations: READ_TOOL_ANNOTATIONS,
     returnsUpstreamContent: false,
     summary: 'Summarised absence.',
-    upstream: [{ access: 'read', method: 'GET', path: `${API_PREFIX}/timeoff/leaves` }, { access: 'read', method: 'GET', path: `${API_PREFIX}/holidays/company_holidays` }],
+    upstream: [
+      { access: 'read', method: 'GET', path: `${API_PREFIX}/timeoff/leaves` },
+      { access: 'read', method: 'GET', path: `${API_PREFIX}/holidays/company_holidays` },
+      { access: 'read', method: 'GET', path: `${API_PREFIX}/employees/employees` },
+    ],
     functions: [],
     handler: async (client, input) => absenceSummary(client, input),
   }),
@@ -387,6 +391,7 @@ export const FACTORIAL_TOOLS: ToolDefinition[] = [
     summary: 'Updated employee.',
     upstream: [
       { access: 'read', method: 'GET', path: `${API_PREFIX}/employees/employees` },
+      { access: 'read', method: 'GET', path: `${API_PREFIX}/api_public/credentials` },
       { access: 'write', method: 'PUT', path: `${API_PREFIX}/employees/employees/{employeeId}` },
     ],
     // Work details only: none of the business functions (no pay, bank details or roles).
@@ -560,6 +565,7 @@ export const FACTORIAL_TOOLS: ToolDefinition[] = [
     summary: 'Deleted leave.',
     upstream: [
       { access: 'read', method: 'GET', path: `${API_PREFIX}/employees/employees` },
+      { access: 'read', method: 'GET', path: `${API_PREFIX}/api_public/credentials` },
       { access: 'read', method: 'GET', path: `${API_PREFIX}/timeoff/leaves/{leaveId}` },
       { access: 'write', method: 'DELETE', path: `${API_PREFIX}/timeoff/leaves/{leaveId}` },
     ],
@@ -581,6 +587,7 @@ export const FACTORIAL_TOOLS: ToolDefinition[] = [
         summary: `${verb === 'Approve' ? 'Approved' : 'Rejected'} leave.`,
         upstream: [
           { access: 'read', method: 'GET', path: `${API_PREFIX}/employees/employees` },
+          { access: 'read', method: 'GET', path: `${API_PREFIX}/api_public/credentials` },
           { access: 'read', method: 'GET', path: `${API_PREFIX}/timeoff/leaves/{leaveId}` },
           { access: 'write', method: 'POST', path: `${API_PREFIX}/timeoff/leaves/${decision}` },
         ],
@@ -819,7 +826,10 @@ export const FACTORIAL_TOOLS: ToolDefinition[] = [
     annotations: WRITE_TOOL_ANNOTATIONS,
     returnsUpstreamContent: true,
     summary: 'Corrected clock record.',
-    upstream: [{ access: 'write', method: 'PUT', path: `${API_PREFIX}/attendance/shifts/{recordId}` }],
+    upstream: [
+      { access: 'read', method: 'GET', path: `${API_PREFIX}/attendance/shifts/{recordId}` },
+      { access: 'write', method: 'PUT', path: `${API_PREFIX}/attendance/shifts/{recordId}` },
+    ],
     // The time register: none of the business functions.
     functions: [],
     handler: async (client, input) => updateClockRecord(client, input),
@@ -951,6 +961,7 @@ export const FACTORIAL_TOOLS: ToolDefinition[] = [
         summary: `${done} overtime request.`,
         upstream: [
           { access: 'read', method: 'GET', path: `${API_PREFIX}/employees/employees` },
+          { access: 'read', method: 'GET', path: `${API_PREFIX}/api_public/credentials` },
           { access: 'read', method: 'GET', path: `${API_PREFIX}/attendance/overtime_requests/{requestId}` },
           { access: 'write', method: 'POST', path: `${API_PREFIX}/attendance/overtime_requests/${decision}` },
         ],

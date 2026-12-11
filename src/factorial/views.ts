@@ -85,7 +85,7 @@ export function memberView(row: Row): z.infer<typeof memberShape> {
   };
 }
 
-export const leaveStatus = z.enum(['approved', 'rejected', 'pending']);
+export const leaveStatus = z.enum(['approved', 'rejected', 'pending', 'unknown']);
 
 export const leaveShape = z.strictObject({
   id: z.string(),
@@ -102,8 +102,9 @@ export const leaveShape = z.strictObject({
   createdAt: z.string().nullable().describe('When the leave was asked for or registered.'),
 });
 
+/** The leave's status, as the checks before a change read it too (decisionOf): `unknown` when Factorial did not say. */
 export function leaveStatusOf(row: Row): z.infer<typeof leaveStatus> {
-  return row.approved === true ? 'approved' : row.approved === false ? 'rejected' : 'pending';
+  return decisionOf(row);
 }
 
 export function centsToDecimal(value: unknown): string | null {
@@ -217,9 +218,9 @@ export interface AllowanceInfo {
   readonly unit: 'days' | 'hours' | null;
 }
 
-function cycleNow(row: Row): { start: string | null; end: string | null } {
+function cycleAt(row: Row, referenceDate?: string): { start: string | null; end: string | null } {
   const cycles = Array.isArray(row.cycles) ? (row.cycles as unknown[]) : [];
-  const today = new Date().toISOString().slice(0, 10);
+  const today = referenceDate ?? new Date().toISOString().slice(0, 10);
   const valid: Array<{ start: string; end: string }> = [];
   for (const entry of cycles) {
     const c = (entry && typeof entry === 'object' ? entry : {}) as Row;
@@ -249,10 +250,10 @@ function carryOverExpiry(row: Row): string | null {
   return earliest;
 }
 
-export function balanceView(row: Row, allowances: ReadonlyMap<string, AllowanceInfo>, names: Names = {}): z.infer<typeof balanceShape> {
+export function balanceView(row: Row, allowances: ReadonlyMap<string, AllowanceInfo>, names: Names = {}, referenceDate?: string): z.infer<typeof balanceShape> {
   const allowanceId = idOf(row.allowance_id);
   const info = allowanceId === null ? undefined : allowances.get(allowanceId);
-  const cycle = cycleNow(row);
+  const cycle = cycleAt(row, referenceDate);
   return {
     employeeId: idOf(row.employee_id),
     employeeName: nameOf(names.employees, idOf(row.employee_id)),
