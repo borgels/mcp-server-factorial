@@ -784,23 +784,13 @@ export interface ClockRecordChange {
 }
 
 /**
- * A change to one end of a clock record, checked together with the other end as the record has it: the clock-out must
- * still come after the clock-in. Factorial gives a record's times as the local time of day ("08:30") next to its date;
- * a new time is read as its own local date and time of day (the part before the offset).
+ * A change to the times of a clock record gives both ends. Factorial gives a record's times as a local time of day
+ * without its offset, so one new end cannot be checked against the other one safely (time zones, records past
+ * midnight). With both ends the clock-out is checked to come after the clock-in (checkTimes). A note alone is fine.
  */
-function checkCombined(current: Row, clockIn?: string, clockOut?: string): void {
-  if (clockIn !== undefined && clockOut !== undefined) return;
-  const day = isoDate(current.date) ?? isoDate(current.reference_date);
-  const local = (value: string) => ({ day: value.slice(0, 10), time: value.slice(11, 16) });
-  const kept = (value: unknown) => {
-    const time = typeof value === 'string' && /^\d{2}:\d{2}/.test(value) ? value.slice(0, 5) : null;
-    return time !== null && day !== null ? { day, time } : null;
-  };
-  const start = clockIn !== undefined ? local(clockIn) : kept(current.clock_in);
-  const end = clockOut !== undefined ? local(clockOut) : kept(current.clock_out);
-  if (start === null || end === null) return;
-  if (`${end.day}T${end.time}` <= `${start.day}T${start.time}`) {
-    throw new RefusedChangeError('the clock-out time is not after the clock-in time');
+function checkBothEnds(clockIn?: string, clockOut?: string): void {
+  if ((clockIn === undefined) !== (clockOut === undefined)) {
+    throw new RefusedChangeError('give both the clock-in and the clock-out time');
   }
 }
 
@@ -810,10 +800,8 @@ export async function updateClockRecord(client: UpstreamClient, input: ClockReco
   if (input.clockOut !== undefined) body.clock_out = input.clockOut;
   if (input.observations !== undefined) body.observations = input.observations;
   if (Object.keys(body).length === 1) throw new RefusedChangeError('no field to change was given');
+  checkBothEnds(input.clockIn, input.clockOut);
   checkTimes(input.clockIn, input.clockOut);
-  if (input.clockIn === undefined || input.clockOut === undefined) {
-    checkCombined(record(await client.get(`${P}/attendance/shifts/${encodePathParam(input.recordId, 'recordId')}`)), input.clockIn, input.clockOut);
-  }
   return clockRecordView(record(await client.put(`${P}/attendance/shifts/${encodePathParam(input.recordId, 'recordId')}`, body)));
 }
 
@@ -845,11 +833,11 @@ export async function requestMyClockCorrection(client: UpstreamClient, input: Cl
   if (input.clockIn === undefined && input.clockOut === undefined && input.observations === undefined) {
     throw new RefusedChangeError('no field to change was given');
   }
+  checkBothEnds(input.clockIn, input.clockOut);
   checkTimes(input.clockIn, input.clockOut);
   const me = await myEmployeeId(client);
   const current = record(await client.get(`${P}/attendance/shifts/${encodePathParam(input.recordId, 'recordId')}`));
   if (idOf(current.employee_id) !== me) throw new RefusedChangeError('that clock record is not yours');
-  checkCombined(current, input.clockIn, input.clockOut);
   const body: Row = {
     employee_id: me,
     request_type: 'update_shift',

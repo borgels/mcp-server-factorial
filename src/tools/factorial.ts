@@ -164,8 +164,8 @@ const clockRecordInput = {
 
 const clockChangeShape = {
   recordId: idSchema.describe('Clock record id.'),
-  clockIn: timestampSchema.optional().describe('New clock-in time, ISO 8601 with offset.'),
-  clockOut: timestampSchema.optional().describe('New clock-out time, ISO 8601 with offset.'),
+  clockIn: timestampSchema.optional().describe('New clock-in time, ISO 8601 with offset. Give it together with clockOut: both ends change together.'),
+  clockOut: timestampSchema.optional().describe('New clock-out time, ISO 8601 with offset. Give it together with clockIn.'),
   observations: freeText(500).optional().describe('Note on the correction.'),
 };
 
@@ -826,10 +826,7 @@ export const FACTORIAL_TOOLS: ToolDefinition[] = [
     annotations: WRITE_TOOL_ANNOTATIONS,
     returnsUpstreamContent: true,
     summary: 'Corrected clock record.',
-    upstream: [
-      { access: 'read', method: 'GET', path: `${API_PREFIX}/attendance/shifts/{recordId}` },
-      { access: 'write', method: 'PUT', path: `${API_PREFIX}/attendance/shifts/{recordId}` },
-    ],
+    upstream: [{ access: 'write', method: 'PUT', path: `${API_PREFIX}/attendance/shifts/{recordId}` }],
     // The time register: none of the business functions.
     functions: [],
     handler: async (client, input) => updateClockRecord(client, input),

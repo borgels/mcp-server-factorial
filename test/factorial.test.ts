@@ -509,7 +509,7 @@ describe('the review of PR #5 (Codex and the value review)', () => {
     );
     expect(add.isError).toBeUndefined();
     expect((add.structuredContent as { status: string }).status).toBe('pending');
-    const fix = await gw.callTool('request_my_clock_correction', { recordId: 'r1', clockOut: '2099-03-01T17:00:00+01:00' }, { actAs: { email: ME } });
+    const fix = await gw.callTool('request_my_clock_correction', { recordId: 'r1', clockIn: '2099-03-01T08:00:00+01:00', clockOut: '2099-03-01T17:00:00+01:00' }, { actAs: { email: ME } });
     expect(fix.isError).toBeUndefined();
     const body = (call: { body: unknown }) => call.body as Record<string, unknown>;
     expect(writes().map(call => [call.path, body(call).request_type, body(call).employee_id])).toEqual([
@@ -710,9 +710,9 @@ describe('the second review of PR #5', () => {
   it('checks a correction together with the end it does not change', async () => {
     const shift = { id: 's1', employee_id: 1, date: '2099-03-02', clock_in: '08:00', clock_out: '16:00' };
     const { gw, writes } = factorial(company(path => (path === 'attendance/shifts/s1' ? shift : undefined)));
-    const own = await gw.callTool('request_my_clock_correction', { recordId: 's1', clockOut: '2099-03-02T07:00:00+01:00' }, { actAs: { email: ME } });
+    const own = await gw.callTool('request_my_clock_correction', { recordId: 's1', clockIn: '2099-03-02T08:00:00+01:00', clockOut: '2099-03-02T07:00:00+01:00' }, { actAs: { email: ME } });
     expect(own.isError).toBe(true);
-    const hr = await gw.callTool('update_clock_record', { recordId: 's1', clockIn: '2099-03-02T17:00:00+01:00' });
+    const hr = await gw.callTool('update_clock_record', { recordId: 's1', clockIn: '2099-03-02T17:00:00+01:00', clockOut: '2099-03-02T16:00:00+01:00' });
     expect(hr.isError).toBe(true);
     expect(writes()).toEqual([]);
   });
@@ -721,5 +721,20 @@ describe('the second review of PR #5', () => {
     const { gw } = factorial(path => (path === 'timeoff/leaves' ? page([{ id: 'x', employee_id: 2, start_on: future }]) : undefined));
     const result = await gw.callTool('list_leaves', {});
     expect((result.structuredContent as { leaves: Array<{ status: string }> }).leaves[0]?.status).toBe('unknown');
+  });
+});
+
+describe('the third review of PR #5', () => {
+  it('asks for both ends when the times of a clock record change, and lets a note change alone', async () => {
+    const shift = { id: 's2', employee_id: 1, date: '2099-12-14', clock_in: '22:00', clock_out: '06:00' };
+    const { gw, writes } = factorial(company(path => (path === 'attendance/shifts/s2' ? shift : undefined)));
+    expect((await gw.callTool('update_clock_record', { recordId: 's2', clockIn: '2099-12-14T15:30:00Z' })).isError).toBe(true);
+    expect((await gw.callTool('request_my_clock_correction', { recordId: 's2', clockOut: '2099-12-15T07:00:00+01:00' }, { actAs: { email: ME } })).isError).toBe(true);
+    expect(writes()).toEqual([]);
+    expect((await gw.callTool('update_clock_record', { recordId: 's2', observations: 'Night shift' })).isError).toBeUndefined();
+    expect(
+      (await gw.callTool('update_clock_record', { recordId: 's2', clockIn: '2099-12-14T21:30:00+01:00', clockOut: '2099-12-15T06:00:00+01:00' })).isError,
+    ).toBeUndefined();
+    expect(writes().length).toBe(2);
   });
 });

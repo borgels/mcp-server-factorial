@@ -45,3 +45,5 @@ After the security and value reviews of the first pull request:
   correction to one end of a clock record is checked together with the other end. The absence summary subtracts a
   holiday only for the people at its workplace and hides the count of waiting requests below three people. A leave
   whose status Factorial does not give is `unknown`, never `pending`. Balances take their period at the reference date.
+- A change to the times of a clock record gives both the clock-in and the clock-out: Factorial gives a record's times
+  without their offset, so one end alone cannot be checked against the other safely.
