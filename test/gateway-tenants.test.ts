@@ -213,7 +213,7 @@ const SAMPLE_INPUTS: Record<string, GatewayJsonObject> = {
   clock_in: { locationType: 'office' },
   clock_out: {},
   create_clock_record: { employeeId: 'e1', ...CLOCK },
-  update_clock_record: { recordId: 'r1', clockIn: '2099-01-07T08:00:00+01:00', clockOut: '2099-01-07T17:00:00+01:00' },
+  update_clock_record: { recordId: 'r2', clockIn: '2099-01-07T08:00:00+01:00', clockOut: '2099-01-07T17:00:00+01:00' },
   request_my_clock_record: { ...CLOCK, reason: 'Forgot to clock in' },
   request_my_clock_correction: { recordId: 'r1', clockIn: '2099-01-07T08:00:00+01:00', clockOut: '2099-01-07T17:00:00+01:00' },
   list_my_clock_requests: { pendingOnly: true },
@@ -269,7 +269,7 @@ const fakeFactorial = async (input: string | URL | Request, init?: RequestInit) 
   const id = path.split('/')[2];
   if (id !== undefined) {
     if (path.startsWith('timeoff/leaves/')) return Response.json({ id, employee_id: id === 'mine' ? '1' : '2', approved: null, start_on: '2099-01-01' });
-    if (path.startsWith('attendance/shifts/')) return Response.json({ id, employee_id: '1' });
+    if (path.startsWith('attendance/shifts/')) return Response.json({ id, employee_id: id === 'r2' ? '2' : '1' });
     if (path.startsWith('shift_management/shifts/')) return Response.json({ id, employee_id: '2', start_at: '2099-01-07T08:00:00Z' });
     if (path.startsWith('tasks/tasks/')) return Response.json({ id, assignee_ids: [1] });
     if (path.startsWith('attendance/overtime_requests/')) return Response.json({ id, employee_id: '2', status: 'pending' });

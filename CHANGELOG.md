@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.1
+
+- HR's tools never add or correct the person's own clock records (, ): the person asks with  or , as any employee does.
+
 ## 0.1.0
 
 First version, built on borgels/mcp-server-template 0.8.1 against Factorial's public API version 2026-10-01.

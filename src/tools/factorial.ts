@@ -806,13 +806,17 @@ export const FACTORIAL_TOOLS: ToolDefinition[] = [
   defineTool({
     name: 'factorial_create_clock_record',
     title: 'Add a clock record for an employee (Factorial)',
-    description: "Add a worked period to an employee's time register afterwards, e.g. a forgotten clock-in. Factorial's own rules for closed periods apply.",
+    description: "Add a worked period to an employee's time register afterwards, e.g. a forgotten clock-in. Factorial's own rules for closed periods apply. Never the person's own: they ask with request_my_clock_record.",
     inputShape: { employeeId: idSchema.describe('Employee id.'), ...clockRecordInput },
     outputShape: clockRecordShape.shape,
     annotations: WRITE_TOOL_ANNOTATIONS,
     returnsUpstreamContent: true,
     summary: 'Added clock record.',
-    upstream: [{ access: 'write', method: 'POST', path: `${API_PREFIX}/attendance/shifts` }],
+    upstream: [
+      { access: 'read', method: 'GET', path: `${API_PREFIX}/employees/employees` },
+      { access: 'read', method: 'GET', path: `${API_PREFIX}/api_public/credentials` },
+      { access: 'write', method: 'POST', path: `${API_PREFIX}/attendance/shifts` },
+    ],
     // The time register: none of the business functions.
     functions: [],
     handler: async (client, input) => createClockRecord(client, input),
@@ -820,13 +824,18 @@ export const FACTORIAL_TOOLS: ToolDefinition[] = [
   defineTool({
     name: 'factorial_update_clock_record',
     title: 'Correct a clock record (Factorial)',
-    description: "Correct the times or note of a clock record. Factorial keeps the record's history and its rules for closed periods apply.",
+    description: "Correct the times or note of a clock record. Factorial keeps the record's history and its rules for closed periods apply. Never the person's own: they ask with request_my_clock_correction.",
     inputShape: clockChangeShape,
     outputShape: clockRecordShape.shape,
     annotations: WRITE_TOOL_ANNOTATIONS,
     returnsUpstreamContent: true,
     summary: 'Corrected clock record.',
-    upstream: [{ access: 'write', method: 'PUT', path: `${API_PREFIX}/attendance/shifts/{recordId}` }],
+    upstream: [
+      { access: 'read', method: 'GET', path: `${API_PREFIX}/attendance/shifts/{recordId}` },
+      { access: 'read', method: 'GET', path: `${API_PREFIX}/employees/employees` },
+      { access: 'read', method: 'GET', path: `${API_PREFIX}/api_public/credentials` },
+      { access: 'write', method: 'PUT', path: `${API_PREFIX}/attendance/shifts/{recordId}` },
+    ],
     // The time register: none of the business functions.
     functions: [],
     handler: async (client, input) => updateClockRecord(client, input),
