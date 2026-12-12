@@ -4,21 +4,22 @@
 // each of its forms, is still removed, and audit records still have every piece of it redacted.
 import { describe, expect, it } from 'vitest';
 import { FRAGMENT_LENGTH, redactDeep, SecretRedactor } from '../src/errors.js';
-import { createExampleGateway } from '../src/gateway.js';
+import { createFactorialGateway } from '../src/gateway.js';
+import { employeeView } from '../src/factorial/views.js';
 import { BASE } from './helpers.js';
 
 /** Vendor-like keys that our own texts share nothing with. The second has a quote, a backslash and a slash. */
-const KEY = 'Zq7pX2vK9mWb4TnR8yLc3HdJ6fGs1QeU';
-const OTHER_KEY = 'Hd3Lc8yRn4TbWm9Kv2Xp7qZUeQ1sGf6J';
+const KEY = 'Zq7pX2vK9mWb4TnR8yLc3HdJ6fGs1QeU'; // gitleaks:allow (a test value, not a key)
+const OTHER_KEY = 'Hd3Lc8yRn4TbWm9Kv2Xp7qZUeQ1sGf6J'; // gitleaks:allow (a test value, not a key)
 const ODD_KEY = 'Zq7"pX2\\vK9/mWb4+TnR8=yLc3';
 const MARKER = '‹redacted›';
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
-function gatewayFor(apiKey: string, body: unknown, records?: unknown[]) {
-  return createExampleGateway({
-    apiKey,
+function gatewayFor(accessToken: string, body: unknown, records?: unknown[]) {
+  return createFactorialGateway({
+    accessToken,
     baseUrl: BASE,
     maxAttempts: 1,
     fetchImpl: async () => json(body),
@@ -37,14 +38,16 @@ describe('an answer that holds a piece of the key', () => {
   it('is passed on unchanged, as data and as text', async () => {
     const body = {
       id: 'i1',
-      name: `${KEY.slice(0, 6)} ${KEY.slice(5, 17)} ${KEY.slice(0, -1)}`,
-      [KEY.slice(3, 9)]: KEY.slice(10, 16),
-      lines: pieces(KEY),
+      full_name: `${KEY.slice(0, 6)} ${KEY.slice(5, 17)} ${KEY.slice(0, -1)}`,
+      preferred_name: KEY.slice(10, 16),
+      company_identifier: pieces(KEY).join(' '),
     };
-    const result = await gatewayFor(KEY, body).callTool('get_item', { itemId: 'i1' });
+    const expected = employeeView(body);
+    const result = await gatewayFor(KEY, body).callTool('get_employee', { employeeId: 'i1' });
     expect(result.isError).toBeUndefined();
-    expect(result.structuredContent).toEqual(body);
-    expect(result.content[0]?.text.endsWith(JSON.stringify(body))).toBe(true);
+    expect(result.structuredContent).toEqual(expected);
+    expect(expected.fullName).toBe(body.full_name);
+    expect(result.content[0]?.text.endsWith(JSON.stringify(expected))).toBe(true);
     expect(JSON.stringify(result)).not.toContain(MARKER);
   });
 
@@ -53,18 +56,18 @@ describe('an answer that holds a piece of the key', () => {
     const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
     const values = [...alphabet].map(next => `${KEY.slice(0, 5)}${next}`);
     expect(values.filter(value => KEY.includes(value))).toHaveLength(1);
-    const body = { id: 'i1', name: values.join(' '), values };
-    const result = await gatewayFor(KEY, body).callTool('get_item', { itemId: 'i1' });
+    const body = { id: 'i1', full_name: values.join(' '), company_identifier: values[0] };
+    const result = await gatewayFor(KEY, body).callTool('get_employee', { employeeId: 'i1' });
     expect(result.isError).toBeUndefined();
-    expect(result.structuredContent).toEqual(body);
-    expect(result).toEqual(await gatewayFor(OTHER_KEY, body).callTool('get_item', { itemId: 'i1' }));
+    expect(result.structuredContent).toEqual(employeeView(body));
+    expect(result).toEqual(await gatewayFor(OTHER_KEY, body).callTool('get_employee', { employeeId: 'i1' }));
   });
 
   it('is not changed in an error text either: an unknown tool and an unknown field are named as they came', async () => {
     const piece = KEY.slice(4, 12);
     for (const call of [
       (gw: ReturnType<typeof gatewayFor>) => gw.callTool(`get_item_${piece}`, {}),
-      (gw: ReturnType<typeof gatewayFor>) => gw.callTool('get_item', { itemId: 'i1', [piece]: 1 }),
+      (gw: ReturnType<typeof gatewayFor>) => gw.callTool('get_employee', { employeeId: 'i1', [piece]: 1 }),
     ]) {
       const result = await call(gatewayFor(KEY, {}));
       expect(result.isError).toBe(true);
@@ -80,20 +83,19 @@ describe('the whole key', () => {
       const encoded = encodeURIComponent(key);
       const escaped = JSON.stringify(key).slice(1, -1);
       const body = {
-        raw: `before ${key} after`,
-        url: `https://shop.example/?k=${encoded}`,
-        json: JSON.stringify({ k: key }),
-        [key]: 1,
-        deeper: [{ value: key }],
+        id: 'i1',
+        full_name: `before ${key} after`,
+        preferred_name: `https://shop.factorial/?k=${encoded}`,
+        company_identifier: JSON.stringify({ k: key }),
+        phone_number: key,
       };
-      const result = await gatewayFor(key, body).callTool('get_item', { itemId: 'i1' });
+      const result = await gatewayFor(key, body).callTool('get_employee', { employeeId: 'i1' });
       expect(result.isError).toBeUndefined();
-      expect(result.structuredContent).toEqual({
-        raw: `before ${MARKER} after`,
-        url: `https://shop.example/?k=${MARKER}`,
-        json: `{"k":"${MARKER}"}`,
-        [MARKER]: 1,
-        deeper: [{ value: MARKER }],
+      expect(result.structuredContent).toMatchObject({
+        fullName: `before ${MARKER} after`,
+        preferredName: `https://shop.factorial/?k=${MARKER}`,
+        employeeNumber: `{"k":"${MARKER}"}`,
+        phoneNumber: MARKER,
       });
       const serialised = JSON.stringify(result);
       for (const form of [key, encoded, escaped]) expect(serialised).not.toContain(form);
@@ -113,7 +115,7 @@ describe('audit records', () => {
     const records: unknown[] = [];
     const piece = KEY.slice(4, 12);
     const gw = gatewayFor(KEY, { id: 'i1' }, records);
-    await gw.callTool('get_item', { itemId: 'i1' }, { caller: `person ${piece}`, requestId: 'r1' });
+    await gw.callTool('get_employee', { employeeId: 'i1' }, { caller: `person ${piece}`, requestId: 'r1' });
     await gw.callTool(`get_item_${piece}`, {}, { caller: 'person-1', requestId: 'r2' });
     expect(records.length).toBeGreaterThan(2);
     const written = JSON.stringify(records);

@@ -82,7 +82,7 @@ describe('getHttpConfig', () => {
     for (const token of [`${TOKEN}\n`, `${TOKEN}\r`, `${TOKEN} `, ' '.repeat(40), `${TOKEN}æ`]) {
       expect(() => getHttpConfig({ MCP_HTTP_TOKEN: token }), JSON.stringify(token)).toThrow(/printable ASCII/);
     }
-    expect(getHttpConfig({ MCP_HTTP_TOKEN: `${TOKEN}-_.~!` }).httpToken).toBe(`${TOKEN}-_.~!`);
+    expect(getHttpConfig({ MCP_HTTP_TOKEN: `${TOKEN}-_.~!` }).httpToken).toBe(`${TOKEN}-_.~!`); // gitleaks:allow (a test value, not a key)
   });
 
   it('accepts MCP_AUTH_FAILURE_LIMIT=0 to disable the limiter', () => {
