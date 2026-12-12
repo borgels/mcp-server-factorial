@@ -738,3 +738,17 @@ describe('the third review of PR #5', () => {
     expect(writes().length).toBe(2);
   });
 });
+
+describe('the review of the intake in Duks', () => {
+  it("never lets HR's tools add or correct the person's own clock records", async () => {
+    const shift = { id: 's9', employee_id: 1, date: '2099-03-02', clock_in: '08:00', clock_out: '16:00' };
+    const { gw, writes } = factorial(company(path => (path === 'attendance/shifts/s9' ? shift : undefined)));
+    const own = { actAs: { email: ME } };
+    expect((await gw.callTool('create_clock_record', { employeeId: '1', date: '2099-03-02', clockIn: '2099-03-02T08:00:00+01:00', clockOut: '2099-03-02T16:00:00+01:00' }, own)).isError).toBe(true);
+    expect((await gw.callTool('update_clock_record', { recordId: 's9', observations: 'x' }, own)).isError).toBe(true);
+    const unknown = factorial(company(path => (path === 'attendance/shifts/s8' ? { id: 's8', date: '2099-03-02' } : undefined)));
+    expect((await unknown.gw.callTool('update_clock_record', { recordId: 's8', observations: 'x' }, own)).isError).toBe(true);
+    expect(unknown.writes()).toEqual([]);
+    expect(writes()).toEqual([]);
+  });
+});

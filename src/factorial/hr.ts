@@ -772,7 +772,16 @@ function clockBody(employeeId: string, input: NewClockRecord): Row {
   };
 }
 
+/** The person's own time register is changed by request (request_my_clock_*), never directly through HR's tools. */
+async function refuseOwnRecord(client: UpstreamClient, employeeId: string | null): Promise<void> {
+  const caller = await callerEmployeeId(client);
+  if (caller !== undefined && caller === employeeId) {
+    throw new RefusedChangeError('your own time register is changed by a request to your approver');
+  }
+}
+
 export async function createClockRecord(client: UpstreamClient, input: NewClockRecord & { employeeId: string }) {
+  await refuseOwnRecord(client, input.employeeId);
   return clockRecordView(record(await client.post(`${P}/attendance/shifts`, clockBody(input.employeeId, input))));
 }
 
@@ -802,6 +811,11 @@ export async function updateClockRecord(client: UpstreamClient, input: ClockReco
   if (Object.keys(body).length === 1) throw new RefusedChangeError('no field to change was given');
   checkBothEnds(input.clockIn, input.clockOut);
   checkTimes(input.clockIn, input.clockOut);
+  const current = record(await client.get(`${P}/attendance/shifts/${encodePathParam(input.recordId, 'recordId')}`));
+  const owner = idOf(current.employee_id);
+  // Whose record it is must be known before it is changed: otherwise it could be the person's own.
+  if (owner === null) throw new RefusedChangeError('Factorial did not say whose clock record it is');
+  await refuseOwnRecord(client, owner);
   return clockRecordView(record(await client.put(`${P}/attendance/shifts/${encodePathParam(input.recordId, 'recordId')}`, body)));
 }
 
