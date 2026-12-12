@@ -147,13 +147,16 @@ export async function callerEmployeeId(client: UpstreamClient): Promise<string |
  * Whether a company-wide change is about the person themselves. True when the person's employee (callerEmployeeId) is
  * the one given, and also when the host gave a person and the employee's work or login email is that person's address:
  * so the check never depends on the email lookup finding the person (an HR person whose work email in Factorial differs
- * from the address they sign in with is still held to their own case). An employee that cannot be read refuses the call.
+ * from the address they sign in with is still held to their own case). An owner that is not known, or an employee that
+ * cannot be read, refuses the call.
  */
 export async function isCallersOwn(client: UpstreamClient, employeeId: string | null): Promise<boolean> {
+  // Whose case it is must be known: an owner Factorial did not give could be the person.
+  if (employeeId === null) throw new RefusedChangeError('Factorial did not say whose it is');
   const caller = await callerEmployeeId(client);
-  if (caller !== undefined && employeeId !== null && caller === employeeId) return true;
+  if (caller !== undefined && caller === employeeId) return true;
   const actAs = currentActAs();
-  if (actAs === undefined || employeeId === null) return false;
+  if (actAs === undefined) return false;
   const row = record(await client.get(`${API_PREFIX}/employees/employees/${encodePathParam(employeeId, 'employeeId')}`));
   if (idOf(row.id) !== employeeId) throw new RefusedChangeError('Factorial did not say whose employee record it is');
   const email = actAs.email.trim().toLowerCase();

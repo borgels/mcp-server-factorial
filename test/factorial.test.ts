@@ -741,7 +741,7 @@ describe('the third review of PR #5', () => {
   });
 });
 
-describe('the review of the intake in Duks', () => {
+describe('own clock-record restrictions', () => {
   it("never lets HR's tools add or correct the person's own clock records", async () => {
     const shift = { id: 's9', employee_id: 1, date: '2099-03-02', clock_in: '08:00', clock_out: '16:00' };
     const { gw, writes } = factorial(company(path => (path === 'attendance/shifts/s9' ? shift : undefined)));
@@ -798,5 +798,40 @@ describe('the own case, after the value and security review of 0.1.1 (#11)', () 
     expect(result.isError).toBe(true);
     expect(texts(result).join(' ')).toContain('your own leave');
     expect(writes()).toEqual([]);
+  });
+
+  it('refuses a change when Factorial does not say whose leave, overtime or shift it is', async () => {
+    const startAt = '2099-03-01T08:00:00+01:00';
+    const { gw, writes } = factorial(
+      company(path => {
+        if (path === 'timeoff/leaves/l9') return { id: 'l9', approved: null, start_on: future };
+        if (path === 'attendance/overtime_requests/o9') return { id: 'o9', employee_id: 'not an id ', status: 'pending' };
+        if (path === 'shift_management/shifts/s9') return { id: 's9', start_at: startAt };
+        return undefined;
+      }),
+    );
+    for (const [tool, input] of [
+      ['approve_leave', { leaveId: 'l9' }],
+      ['delete_leave', { leaveId: 'l9' }],
+      ['approve_overtime_request', { requestId: 'o9' }],
+      ['delete_planned_shift', { shiftId: 's9' }],
+    ] as const) {
+      const result = await gw.callTool(tool, input as never, { actAs: { email: 'hr@outside.test' } });
+      expect(result.isError, tool).toBe(true);
+    }
+    expect(writes()).toEqual([]);
+  });
+
+  it("gives a batch row for the person's own shift, or one whose employee cannot be read, as failed and never sent", async () => {
+    const shift = (employeeId: string) => ({ employeeId, startAt: '2099-03-01T08:00:00+01:00', endAt: '2099-03-01T16:00:00+01:00' });
+    const { gw, writes } = factorial(
+      company((path, _url, init) => {
+        if (path === 'shift_management/shifts' && init?.method === 'POST') return { id: 'new', employee_id: 2, start_at: '2099-03-01T08:00:00+01:00' };
+        return undefined;
+      }),
+    );
+    const result = await gw.callTool('create_planned_shifts', { items: [shift('1'), shift('2'), shift('99')] }, { actAs: { email: ME } });
+    expect(result.structuredContent).toMatchObject({ total: 3, ok: 1, failed: 2, unknown: 0 });
+    expect(writes()).toHaveLength(1);
   });
 });

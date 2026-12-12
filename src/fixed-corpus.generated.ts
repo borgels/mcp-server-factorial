@@ -283,6 +283,7 @@ export const FIXED_CORPUS: readonly string[] = [
   "Factorial did not say which company the connection belongs to.",
   "Factorial did not say whose clock record it is",
   "Factorial did not say whose employee record it is",
+  "Factorial did not say whose it is",
   "FactorialHttpError",
   "Fetched employee.",
   "Fetched my profile.",

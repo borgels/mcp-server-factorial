@@ -1,5 +1,5 @@
 import { ActAsRefusedError } from '../act-as.js';
-import { rowWrite, runBatch, type BatchOutcome } from '../batch.js';
+import { BatchRowNotSentError, rowWrite, runBatch, type BatchOutcome } from '../batch.js';
 import { formatUnknownError } from '../errors.js';
 import { encodePathParam } from '../path-params.js';
 import { API_PREFIX, type UpstreamClient } from './client.js';
@@ -1084,11 +1084,16 @@ export async function createPlannedShifts(client: UpstreamClient, input: { items
   return runBatch(input.items, {
     check: item => shiftTimesProblem(item),
     sendOne: async item => {
-      await refuseOwnShift(client, item.employeeId);
+      // Anything before the write (the own case, or the lookup behind it failing) means the row was never sent.
+      try {
+        await refuseOwnShift(client, item.employeeId);
+      } catch (error) {
+        throw new BatchRowNotSentError(describeError(error));
+      }
       return rowWrite(client.post(`${P}/shift_management/shifts`, plannedShiftBody(company, item))).then(answer => plannedShiftView(record(answer)));
     },
     describeError,
-    notSent: error => refusedPerson(error) || error instanceof OwnCaseError,
+    notSent: refusedPerson,
     stopOn: refusedPerson,
   });
 }
