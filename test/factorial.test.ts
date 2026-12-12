@@ -746,6 +746,9 @@ describe('the review of the intake in Duks', () => {
     const own = { actAs: { email: ME } };
     expect((await gw.callTool('create_clock_record', { employeeId: '1', date: '2099-03-02', clockIn: '2099-03-02T08:00:00+01:00', clockOut: '2099-03-02T16:00:00+01:00' }, own)).isError).toBe(true);
     expect((await gw.callTool('update_clock_record', { recordId: 's9', observations: 'x' }, own)).isError).toBe(true);
+    const unknown = factorial(company(path => (path === 'attendance/shifts/s8' ? { id: 's8', date: '2099-03-02' } : undefined)));
+    expect((await unknown.gw.callTool('update_clock_record', { recordId: 's8', observations: 'x' }, own)).isError).toBe(true);
+    expect(unknown.writes()).toEqual([]);
     expect(writes()).toEqual([]);
   });
 });

@@ -281,6 +281,7 @@ export const FIXED_CORPUS: readonly string[] = [
   "Factorial did not say the leave is waiting for a decision",
   "Factorial did not say the overtime request is waiting for a decision",
   "Factorial did not say which company the connection belongs to.",
+  "Factorial did not say whose clock record it is",
   "FactorialHttpError",
   "Fetched employee.",
   "Fetched my profile.",

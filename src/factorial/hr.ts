@@ -812,7 +812,10 @@ export async function updateClockRecord(client: UpstreamClient, input: ClockReco
   checkBothEnds(input.clockIn, input.clockOut);
   checkTimes(input.clockIn, input.clockOut);
   const current = record(await client.get(`${P}/attendance/shifts/${encodePathParam(input.recordId, 'recordId')}`));
-  await refuseOwnRecord(client, idOf(current.employee_id));
+  const owner = idOf(current.employee_id);
+  // Whose record it is must be known before it is changed: otherwise it could be the person's own.
+  if (owner === null) throw new RefusedChangeError('Factorial did not say whose clock record it is');
+  await refuseOwnRecord(client, owner);
   return clockRecordView(record(await client.put(`${P}/attendance/shifts/${encodePathParam(input.recordId, 'recordId')}`, body)));
 }
 
