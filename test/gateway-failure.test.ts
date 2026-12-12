@@ -100,7 +100,7 @@ describe('gateway error results', () => {
 
   it('drop a request id that holds the key', async () => {
     // The key itself, in the form of an id: redaction changes it, and the changed value is no id.
-    const accessToken = 'deadbeef00112233aabbccdd';
+    const accessToken = `tknc-${'d0'.repeat(10)}`; // gitleaks:allow (a test value, not a key)
     const fetchImpl = (async () => new Response('{}', { status: 500, headers: { 'x-request-id': accessToken } })) as typeof fetch;
     const gw = createFactorialGateway({ accessToken, baseUrl: BASE, fetchImpl, retryBudgetMs: 0 });
     const result = await gw.callTool('get_employee', { employeeId: 'item-1' });

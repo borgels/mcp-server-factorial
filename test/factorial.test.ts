@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createFactorialGateway } from '../src/gateway.js';
 import { API, texts } from './helpers.js';
 
-const KEY = 'Zq7pX2vK9mWb4TnR8yLc3HdJ6fGs1QeU';
+const KEY = `tknf-${'Q7'.repeat(10)}-zzqq-0123`;
 const ME = 'mette.hansen@demobyg.factorial';
 const PREFIX = '/api/2026-10-01/resources/';
 
