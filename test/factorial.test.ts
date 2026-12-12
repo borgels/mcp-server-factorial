@@ -800,6 +800,25 @@ describe('the own case, after the value and security review of 0.1.1 (#11)', () 
     expect(writes()).toEqual([]);
   });
 
+  it('never lets the person make themselves a manager or time-off approver, also by the login email', async () => {
+    const private_ = 'hr.person@example.test';
+    const people = [...EMPLOYEES, { id: 7, email: 'hr@demobyg.factorial', login_email: private_, timeoff_manager_id: null, active: true }];
+    const { gw, writes } = factorial((path, url) => {
+      if (path === 'employees/employees') {
+        const emails = url.searchParams.getAll('emails[]');
+        return page(emails.length ? people.filter(e => emails.includes(e.email)) : people);
+      }
+      const one = /^employees\/employees\/([^/]+)$/.exec(path);
+      if (one) return people.find(e => String(e.id) === one[1]);
+      return undefined;
+    });
+    for (const input of [{ employeeId: '2', managerId: '7' }, { employeeId: '2', timeoffManagerId: '7' }]) {
+      const result = await gw.callTool('update_employee', input as never, { actAs: { email: private_ } });
+      expect(result.isError, JSON.stringify(input)).toBe(true);
+    }
+    expect(writes()).toEqual([]);
+  });
+
   it('refuses a change when Factorial does not say whose leave, overtime or shift it is', async () => {
     const startAt = '2099-03-01T08:00:00+01:00';
     const { gw, writes } = factorial(

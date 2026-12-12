@@ -406,11 +406,12 @@ export async function updateEmployee(client: UpstreamClient, input: EmployeeUpda
   if (await isCallersOwn(client, input.employeeId)) {
     throw new OwnCaseError('you cannot change your own employee record here');
   }
-  const caller = await callerEmployeeId(client);
   // The manager and time-off manager decide a team in Factorial, and so a team lead's reach here: nobody makes
-  // themselves anyone's manager through this tool.
-  if (caller !== undefined && (input.managerId === caller || input.timeoffManagerId === caller)) {
-    throw new RefusedChangeError('you cannot make yourself the manager of an employee here');
+  // themselves anyone's manager through this tool. Checked as the own case, so also by the person's addresses.
+  for (const manager of [input.managerId, input.timeoffManagerId]) {
+    if (typeof manager === 'string' && (await isCallersOwn(client, manager))) {
+      throw new OwnCaseError('you cannot make yourself the manager of an employee here');
+    }
   }
   const answer = record(await client.put(`${P}/employees/employees/${encodePathParam(input.employeeId, 'employeeId')}`, body));
   return employeeView(answer);
