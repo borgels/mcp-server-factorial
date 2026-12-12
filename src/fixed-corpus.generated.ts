@@ -749,6 +749,7 @@ export const FIXED_CORPUS: readonly string[] = [
   "location_id",
   "location_ids[]",
   "locations/locations",
+  "login_email",
   "managerId",
   "manual",
   "maxAttempts",

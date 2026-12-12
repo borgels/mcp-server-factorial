@@ -834,4 +834,32 @@ describe('the own case, after the value and security review of 0.1.1 (#11)', () 
     expect(result.structuredContent).toMatchObject({ total: 3, ok: 1, failed: 2, unknown: 0 });
     expect(writes()).toHaveLength(1);
   });
+
+  it('refuses when the employee is read without the addresses to compare, alone and in a batch', async () => {
+    const shift = { employeeId: '7', startAt: '2099-03-01T08:00:00+01:00', endAt: '2099-03-01T16:00:00+01:00' };
+    const { gw, writes } = factorial(company(path => (path === 'employees/employees/7' ? { id: 7 } : undefined)));
+    const own = { actAs: { email: 'hr@outside.test' } };
+    expect((await gw.callTool('create_planned_shift', shift, own)).isError).toBe(true);
+    const batch = await gw.callTool('create_planned_shifts', { items: [shift] }, own);
+    expect(batch.structuredContent).toMatchObject({ total: 1, ok: 0, failed: 1, unknown: 0 });
+    expect(writes()).toEqual([]);
+  });
+
+  it('stops a batch on a 429 from the lookup before the write, as on the write', async () => {
+    let lookups = 0;
+    const shift = { employeeId: '2', startAt: '2099-03-01T08:00:00+01:00', endAt: '2099-03-01T16:00:00+01:00' };
+    const { gw, writes } = factorial(
+      company((path, _url, init) => {
+        if (path === 'employees/employees/2') {
+          lookups += 1;
+          return lookups <= 4 ? Response.json({ message: 'slow down' }, { status: 429 }) : EMPLOYEES[1];
+        }
+        if (path === 'shift_management/shifts' && init?.method === 'POST') return { id: 'new', employee_id: 2 };
+        return undefined;
+      }),
+    );
+    const result = await gw.callTool('create_planned_shifts', { items: Array.from({ length: 12 }, () => shift) }, { actAs: { email: 'hr@outside.test' } });
+    expect(result.structuredContent).toMatchObject({ total: 12, ok: 0, unknown: 0 });
+    expect(writes()).toEqual([]);
+  });
 });

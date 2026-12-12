@@ -1,5 +1,5 @@
 import { ActAsRefusedError } from '../act-as.js';
-import { BatchRowNotSentError, rowWrite, runBatch, type BatchOutcome } from '../batch.js';
+import { BatchRowNotSentError, errorStatus, rowWrite, runBatch, type BatchOutcome } from '../batch.js';
 import { formatUnknownError } from '../errors.js';
 import { encodePathParam } from '../path-params.js';
 import { API_PREFIX, type UpstreamClient } from './client.js';
@@ -1079,6 +1079,18 @@ export async function createPlannedShift(client: UpstreamClient, input: NewPlann
 const describeError = (error: unknown): string => redactInScope(formatUnknownError(error));
 const refusedPerson = (error: unknown): boolean => error instanceof ActAsRefusedError;
 
+/** A row of a batch refused before its write (the own case, or the lookup behind it): never sent; keeps the status. */
+class ShiftRowNotSentError extends BatchRowNotSentError {
+  readonly original: unknown;
+  readonly status?: number;
+  constructor(error: unknown) {
+    super(describeError(error));
+    this.original = error;
+    const status = errorStatus(error);
+    if (status !== undefined) this.status = status;
+  }
+}
+
 export async function createPlannedShifts(client: UpstreamClient, input: { items: NewPlannedShift[] }): Promise<BatchOutcome> {
   const company = await companyId(client);
   return runBatch(input.items, {
@@ -1088,13 +1100,14 @@ export async function createPlannedShifts(client: UpstreamClient, input: { items
       try {
         await refuseOwnShift(client, item.employeeId);
       } catch (error) {
-        throw new BatchRowNotSentError(describeError(error));
+        throw new ShiftRowNotSentError(error);
       }
       return rowWrite(client.post(`${P}/shift_management/shifts`, plannedShiftBody(company, item))).then(answer => plannedShiftView(record(answer)));
     },
     describeError,
     notSent: refusedPerson,
-    stopOn: refusedPerson,
+    // A refusal of the person, or a 401, 403 or 429 on the lookup before the write, stops the batch as on the write.
+    stopOn: error => refusedPerson(error instanceof ShiftRowNotSentError ? error.original : error),
   });
 }
 
