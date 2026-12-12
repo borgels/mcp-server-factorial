@@ -29,9 +29,9 @@ afterEach(() => {
 /** Placeholder credentials, built at runtime: long enough to be redacted by value. */
 const fakeKey = (label: string) => `${label}-${'x'.repeat(12)}`;
 // Keys with no piece of six characters in common: the redactor also removes any such piece of its own key.
-const KEY_A = 'alpha-0123456789-kq';
-const KEY_B = 'bravo-zyxwvutsrq-MP';
-const ENV_KEY = 'envkey-ABCDEFGHIJ-77';
+const KEY_A = 'alpha-0123456789-kq'; // gitleaks:allow (a test value, not a key)
+const KEY_B = 'bravo-zyxwvutsrq-MP'; // gitleaks:allow (a test value, not a key)
+const ENV_KEY = 'envkey-ABCDEFGHIJ-77'; // gitleaks:allow (a test value, not a key)
 
 /** Upstream that answers every request with an error body echoing `echo`. */
 function echoingFetch(echo: string) {
@@ -117,7 +117,7 @@ describe('per-instance redaction', () => {
 
   it('does not accumulate keys of earlier instances', () => {
     for (let index = 0; index < 200; index += 1) {
-      createFactorialGateway({ accessToken: `short-lived-key-${index}`, baseUrl: BASE });
+      createFactorialGateway({ accessToken: `short-lived-key-${index}`, baseUrl: BASE }); // gitleaks:allow (a test value, not a key)
     }
     const fresh = new FactorialClient({ accessToken: KEY_A, baseUrl: BASE, credentialEnv: {} });
     expect(fresh.redactor.redact('short-lived-key-7')).toBe('short-lived-key-7');

@@ -8,7 +8,7 @@ import { createServer } from '../src/server.js';
 import type { HttpConfig } from '../src/transports/http-helpers.js';
 import { type RunningHttpServer, startHttpServer } from '../src/transports/http-server.js';
 
-const TOKEN = 'test-token-0123456789abcdef0123456789';
+const TOKEN = 'test-token-0123456789abcdef0123456789'; // gitleaks:allow (a test value, not a key)
 
 interface Reply {
   status: number;

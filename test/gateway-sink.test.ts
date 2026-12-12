@@ -90,7 +90,7 @@ describe('the sink check', () => {
   });
 
   it('refuses a key that shares a piece with the tool list', () => {
-    expect(() => createFactorialGateway({ accessToken: 'riskLevelQz7pX2vK9mWb', baseUrl: BASE })).toThrow(/key was refused/);
+    expect(() => createFactorialGateway({ accessToken: 'riskLevelQz7pX2vK9mWb', baseUrl: BASE })).toThrow(/key was refused/); // gitleaks:allow (a test value, not a key)
   });
 
   it('holds for keys spliced from the outputs of a normal session', async () => {
@@ -112,7 +112,7 @@ describe('the sink check', () => {
       const start = random(text.length - 5);
       const window = text.slice(start, start + 6);
       if (!/^[\x21-\x7E]{6}$/.test(window)) continue;
-      const accessToken = `${filler(6)}${window}${filler(6)}`;
+      const accessToken = `${filler(6)}${window}${filler(6)}`; // gitleaks:allow (a test value, not a key)
       const { refused, outputs: seen, results } = await outputs(accessToken);
       if (refused === undefined) admitted += 1;
       expect(leaked(accessToken, seen), accessToken).toEqual([]);

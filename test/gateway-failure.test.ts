@@ -5,7 +5,7 @@ import { failureMetadata, FactorialHttpError, requestIdFrom, vendorRequestId } f
 import { createFactorialGateway } from '../src/gateway.js';
 import { API, BASE } from './helpers.js';
 
-const KEY = 'tttt-gggg-wwww-vvvv-1';
+const KEY = 'tttt-gggg-wwww-vvvv-1'; // gitleaks:allow (a test value, not a key)
 const UUID = '3f2b8c1e-9a4d-4e6f-8b7a-1c2d3e4f5a6b';
 const originalEnv = { ...process.env };
 
@@ -100,7 +100,7 @@ describe('gateway error results', () => {
 
   it('drop a request id that holds the key', async () => {
     // The key itself, in the form of an id: redaction changes it, and the changed value is no id.
-    const accessToken = `tknc-${'d0'.repeat(10)}`; // gitleaks:allow (a test value, not a key)
+    const accessToken = 'deadbeef00112233aabbccdd'; // gitleaks:allow (a test value, not a key)
     const fetchImpl = (async () => new Response('{}', { status: 500, headers: { 'x-request-id': accessToken } })) as typeof fetch;
     const gw = createFactorialGateway({ accessToken, baseUrl: BASE, fetchImpl, retryBudgetMs: 0 });
     const result = await gw.callTool('get_employee', { employeeId: 'item-1' });
@@ -111,7 +111,7 @@ describe('gateway error results', () => {
   it('keep a request id that only shares a piece with the key', async () => {
     const fetchImpl = (async () =>
       new Response('{}', { status: 500, headers: { 'x-request-id': 'deadbeef00112233' } })) as typeof fetch;
-    const gw = createFactorialGateway({ accessToken: 'deadbeef00112233aabbccdd', baseUrl: BASE, fetchImpl, retryBudgetMs: 0 });
+    const gw = createFactorialGateway({ accessToken: 'deadbeef00112233aabbccdd', baseUrl: BASE, fetchImpl, retryBudgetMs: 0 }); // gitleaks:allow (a test value, not a key)
     const result = await gw.callTool('get_employee', { employeeId: 'item-1' });
     expect(result.failure).toEqual({ httpStatus: 500, requestId: 'deadbeef00112233' });
   });

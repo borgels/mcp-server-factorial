@@ -22,8 +22,8 @@ afterEach(() => {
 
 type AuditRecord = Record<string, unknown>;
 
-const KEY_A = `tenant-a-${'a'.repeat(12)}`;
-const KEY_B = `tenant-b-${'b'.repeat(12)}`;
+const KEY_A = `tenant-a-${'a'.repeat(12)}`; // gitleaks:allow (a test value, not a key)
+const KEY_B = `tenant-b-${'b'.repeat(12)}`; // gitleaks:allow (a test value, not a key)
 // Longer than every cut the audit makes (64 for field names, 100 for tool names, 200 for reasons), so a
 // key that was cut before it was redacted would show.
 const LONG_KEY = `long-${'k'.repeat(250)}`;
@@ -64,7 +64,7 @@ describe('audit records', () => {
       expect(() => createFactorialGateway({ accessToken, baseUrl: BASE, policy: {} }), accessToken).toThrow(/key was refused/);
       expect(() => createFactorialGateway({ accessToken, baseUrl: BASE }), accessToken).toThrow(/key was refused/);
     }
-    expect(() => createFactorialGateway({ accessToken: '1234567890123456', baseUrl: BASE, policy: {} })).not.toThrow();
+    expect(() => createFactorialGateway({ accessToken: '1234567890123456', baseUrl: BASE, policy: {} })).not.toThrow(); // gitleaks:allow (a test value, not a key)
   });
 
   it('keep the instance key out, refusals, input and metadata included', async () => {

@@ -55,7 +55,7 @@ describe('FactorialClient', () => {
       return { id: '1' };
     });
 
-    await new FactorialClient({ accessToken: 'secret-key', baseUrl: `${BASE}/`, fetchImpl }).get('/items/1', { q: 'x' });
+    await new FactorialClient({ accessToken: 'secret-key', baseUrl: `${BASE}/`, fetchImpl }).get('/items/1', { q: 'x' }); // gitleaks:allow (a test value, not a key)
 
     expect(seenUrl).toBe(`${BASE}/items/1?q=x`);
     expect(headersOf(seenInit)[API_KEY_HEADER]).toBe('Bearer secret-key');
@@ -174,7 +174,7 @@ describe('error handling', () => {
   });
 
   it('redacts the configured API key wherever it appears, before truncating', async () => {
-    const accessToken = 'live-key-0123456789abcdef';
+    const accessToken = 'live-key-0123456789abcdef'; // gitleaks:allow (a test value, not a key)
     const respond = (body: string, type = 'text/plain') =>
       new FactorialClient({
         accessToken,
@@ -430,7 +430,7 @@ describe('against a local upstream (real sockets)', () => {
       }
       res.writeHead(302, { location: `${base}/items/1` }).end();
     });
-    const client = new FactorialClient({ accessToken: 'local-key-123456', baseUrl: base });
+    const client = new FactorialClient({ accessToken: 'local-key-123456', baseUrl: base }); // gitleaks:allow (a test value, not a key)
 
     await expect(client.get('/items/1')).resolves.toEqual({ id: '1' });
     await expect(client.get('/moved')).rejects.toThrow('redirects are not followed');

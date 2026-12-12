@@ -111,7 +111,7 @@ describe('MCP tool surface', () => {
   it('refuses an unwritable audit log path at startup, but not per server instance', async () => {
     process.env.FACTORIAL_AUDIT_LOG = join(dir, 'missing-dir', 'audit.jsonl');
     expect(() => validateStartupConfig()).toThrow('FACTORIAL_AUDIT_LOG');
-    expect(() => createFactorialGateway({ accessToken: 'tttt-gggg-wwww-vvvv-1', baseUrl: BASE })).toThrow('FACTORIAL_AUDIT_LOG');
+    expect(() => createFactorialGateway({ accessToken: 'tttt-gggg-wwww-vvvv-1', baseUrl: BASE })).toThrow('FACTORIAL_AUDIT_LOG'); // gitleaks:allow (a test value, not a key)
 
     // The HTTP transport creates a server per request: read tools keep working.
     const { mcpClient } = await connect({ [`GET ${API}/employees/employees/i1`]: { body: item } });

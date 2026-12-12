@@ -49,7 +49,7 @@ function stub(key: string): typeof fetch {
 
 describe('the threat model, through callTool', () => {
   it('redacts a numeric key in numbers (a piece of it only in records), and the result stays valid JSON', async () => {
-    const key = '1234567890123456';
+    const key = '1234567890123456'; // gitleaks:allow (a test value, not a key)
     const records: unknown[] = [];
     const gw = createFactorialGateway({ accessToken: key, baseUrl: BASE, fetchImpl: stub(key), maxAttempts: 1, policy: { audit: r => void records.push(r) } });
     const result = await gw.callTool('get_employee', { employeeId: 'numbers' });

@@ -33,7 +33,7 @@ export function stubFetch(routes: Record<string, Stub>) {
 }
 
 export function makeClient(fetchImpl: unknown) {
-  return new FactorialClient({ accessToken: 'test-api-key', baseUrl: BASE, fetchImpl: fetchImpl as typeof fetch });
+  return new FactorialClient({ accessToken: 'test-api-key', baseUrl: BASE, fetchImpl: fetchImpl as typeof fetch }); // gitleaks:allow (a test value, not a key)
 }
 
 export async function connect(routes: Record<string, Stub> = {}) {

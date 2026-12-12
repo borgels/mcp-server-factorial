@@ -9,8 +9,8 @@ import { employeeView } from '../src/factorial/views.js';
 import { BASE } from './helpers.js';
 
 /** Vendor-like keys that our own texts share nothing with. The second has a quote, a backslash and a slash. */
-const KEY = 'Zq7pX2vK9mWb4TnR8yLc3HdJ6fGs1QeU';
-const OTHER_KEY = 'Hd3Lc8yRn4TbWm9Kv2Xp7qZUeQ1sGf6J';
+const KEY = 'Zq7pX2vK9mWb4TnR8yLc3HdJ6fGs1QeU'; // gitleaks:allow (a test value, not a key)
+const OTHER_KEY = 'Hd3Lc8yRn4TbWm9Kv2Xp7qZUeQ1sGf6J'; // gitleaks:allow (a test value, not a key)
 const ODD_KEY = 'Zq7"pX2\\vK9/mWb4+TnR8=yLc3';
 const MARKER = '‹redacted›';
 

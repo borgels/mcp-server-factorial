@@ -7,7 +7,7 @@ import { currentActAs } from '../src/factorial/policy.js';
 import { createFactorialGateway } from '../src/gateway.js';
 import { API, BASE } from './helpers.js';
 
-const KEY = `tknf-${'Q7'.repeat(10)}-zzqq-0123`;
+const KEY = 'Zq7pX2vK9mWb4TnR8yLc3HdJ6fGs1QeU'; // gitleaks:allow (a test value, not a key)
 const EMAIL = 'Mette.Hansen@Demobyg.factorial';
 
 /** What create_task's handler throws instead of calling the API, as a server's handler does when it finds no user. */
@@ -117,7 +117,7 @@ describe('the refusal of a malformed person', () => {
     // A key the first filter admits that shares a piece with the result's field name actAsRefused, and one that
     // shares nothing: the refusal is our own text, and it reads the same for both.
     const results = [];
-    for (const accessToken of [`tkna-${'R8'.repeat(9)}-zzww`, `tknb-${'K9'.repeat(9)}-zzvv`]) {
+    for (const accessToken of ['Zq7pactAsRK9mWb4TnR8yLc3Hd', 'Zq7pX2vK9mWb4TnR8yLc3HdJ6f']) { // gitleaks:allow (a test value, not a key)
       const gw = createFactorialGateway({ accessToken, baseUrl: BASE, fetchImpl: async () => json({}), maxAttempts: 1, policy: { enableWrites: true } });
       const result = await gw.callTool('create_task', { name: 'n', assigneeIds: ['1'] }, { actAs: null as never });
       expect(result.isError).toBe(true);
