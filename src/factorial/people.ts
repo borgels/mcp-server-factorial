@@ -1,5 +1,6 @@
 import { ActAsRefusedError } from '../act-as.js';
 import { nestedFailuresAsStatus } from '../errors.js';
+import { encodePathParam } from '../path-params.js';
 import { API_PREFIX, type QueryValue, type UpstreamClient } from './client.js';
 import { currentActAs } from './policy.js';
 
@@ -140,6 +141,40 @@ export async function callerEmployeeId(client: UpstreamClient): Promise<string |
   const ids = await employeesWithEmail(client, actAs.email);
   if (ids.length > 1) throw new ActAsRefusedError('no_user');
   return ids[0];
+}
+
+/**
+ * Whether a company-wide change is about the person themselves. True when the person's employee (callerEmployeeId) is
+ * the one given, and also when the host gave a person and the employee's work or login email is that person's address:
+ * so the check never depends on the email lookup finding the person (an HR person whose work email in Factorial differs
+ * from the address they sign in with is still held to their own case). An owner that is not known, or an employee that
+ * cannot be read, refuses the call.
+ */
+export async function isCallersOwn(client: UpstreamClient, employeeId: string | null): Promise<boolean> {
+  // Whose case it is must be known: an owner Factorial did not give could be the person.
+  if (employeeId === null) throw new RefusedChangeError('Factorial did not say whose it is');
+  const caller = await callerEmployeeId(client);
+  if (caller !== undefined && caller === employeeId) return true;
+  const actAs = currentActAs();
+  if (actAs === undefined) return false;
+  const row = record(await client.get(`${API_PREFIX}/employees/employees/${encodePathParam(employeeId, 'employeeId')}`));
+  if (idOf(row.id) !== employeeId) throw new RefusedChangeError('Factorial did not say whose employee record it is');
+  // Both addresses must be there to compare: an answer that leaves one out, or gives one that is not a text, proves
+  // nothing about whose it is. An address that is given as empty (null) is no address.
+  const given = (value: unknown) => value === null || typeof value === 'string';
+  if (!('email' in row) || !('login_email' in row) || !given(row.email) || !given(row.login_email)) {
+    throw new RefusedChangeError('Factorial did not say whose it is');
+  }
+  const email = actAs.email.trim().toLowerCase();
+  return sameEmail(row.email, email) || sameEmail(row.login_email, email);
+}
+
+/** Refuses a change about the person's own case (our own text); a row with this error in a batch was never sent. */
+export class OwnCaseError extends Error {
+  constructor(reason: string) {
+    super(`Refused: ${reason}; nothing was changed.`);
+    this.name = 'OwnCaseError';
+  }
 }
 
 export interface Team {

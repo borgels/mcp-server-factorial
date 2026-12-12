@@ -390,6 +390,7 @@ export const FACTORIAL_TOOLS: ToolDefinition[] = [
     returnsUpstreamContent: true,
     summary: 'Updated employee.',
     upstream: [
+      { access: 'read', method: 'GET', path: `${API_PREFIX}/employees/employees/{employeeId}` },
       { access: 'read', method: 'GET', path: `${API_PREFIX}/employees/employees` },
       { access: 'read', method: 'GET', path: `${API_PREFIX}/api_public/credentials` },
       { access: 'write', method: 'PUT', path: `${API_PREFIX}/employees/employees/{employeeId}` },
@@ -510,7 +511,12 @@ export const FACTORIAL_TOOLS: ToolDefinition[] = [
     annotations: WRITE_TOOL_ANNOTATIONS,
     returnsUpstreamContent: true,
     summary: 'Registered leave.',
-    upstream: [{ access: 'write', method: 'POST', path: `${API_PREFIX}/timeoff/leaves` }],
+    upstream: [
+      { access: 'read', method: 'GET', path: `${API_PREFIX}/employees/employees` },
+      { access: 'read', method: 'GET', path: `${API_PREFIX}/api_public/credentials` },
+      { access: 'read', method: 'GET', path: `${API_PREFIX}/employees/employees/{employeeId}` },
+      { access: 'write', method: 'POST', path: `${API_PREFIX}/timeoff/leaves` },
+    ],
     // Time off: none of the business functions.
     functions: [],
     handler: async (client, input) => createLeave(client, input),
@@ -564,6 +570,7 @@ export const FACTORIAL_TOOLS: ToolDefinition[] = [
     returnsUpstreamContent: true,
     summary: 'Deleted leave.',
     upstream: [
+      { access: 'read', method: 'GET', path: `${API_PREFIX}/employees/employees/{employeeId}` },
       { access: 'read', method: 'GET', path: `${API_PREFIX}/employees/employees` },
       { access: 'read', method: 'GET', path: `${API_PREFIX}/api_public/credentials` },
       { access: 'read', method: 'GET', path: `${API_PREFIX}/timeoff/leaves/{leaveId}` },
@@ -588,6 +595,7 @@ export const FACTORIAL_TOOLS: ToolDefinition[] = [
         upstream: [
           { access: 'read', method: 'GET', path: `${API_PREFIX}/employees/employees` },
           { access: 'read', method: 'GET', path: `${API_PREFIX}/api_public/credentials` },
+          { access: 'read', method: 'GET', path: `${API_PREFIX}/employees/employees/{employeeId}` },
           { access: 'read', method: 'GET', path: `${API_PREFIX}/timeoff/leaves/{leaveId}` },
           { access: 'write', method: 'POST', path: `${API_PREFIX}/timeoff/leaves/${decision}` },
         ],
@@ -813,6 +821,7 @@ export const FACTORIAL_TOOLS: ToolDefinition[] = [
     returnsUpstreamContent: true,
     summary: 'Added clock record.',
     upstream: [
+      { access: 'read', method: 'GET', path: `${API_PREFIX}/employees/employees/{employeeId}` },
       { access: 'read', method: 'GET', path: `${API_PREFIX}/employees/employees` },
       { access: 'read', method: 'GET', path: `${API_PREFIX}/api_public/credentials` },
       { access: 'write', method: 'POST', path: `${API_PREFIX}/attendance/shifts` },
@@ -831,6 +840,7 @@ export const FACTORIAL_TOOLS: ToolDefinition[] = [
     returnsUpstreamContent: true,
     summary: 'Corrected clock record.',
     upstream: [
+      { access: 'read', method: 'GET', path: `${API_PREFIX}/employees/employees/{employeeId}` },
       { access: 'read', method: 'GET', path: `${API_PREFIX}/attendance/shifts/{recordId}` },
       { access: 'read', method: 'GET', path: `${API_PREFIX}/employees/employees` },
       { access: 'read', method: 'GET', path: `${API_PREFIX}/api_public/credentials` },
@@ -968,6 +978,7 @@ export const FACTORIAL_TOOLS: ToolDefinition[] = [
         upstream: [
           { access: 'read', method: 'GET', path: `${API_PREFIX}/employees/employees` },
           { access: 'read', method: 'GET', path: `${API_PREFIX}/api_public/credentials` },
+          { access: 'read', method: 'GET', path: `${API_PREFIX}/employees/employees/{employeeId}` },
           { access: 'read', method: 'GET', path: `${API_PREFIX}/attendance/overtime_requests/{requestId}` },
           { access: 'write', method: 'POST', path: `${API_PREFIX}/attendance/overtime_requests/${decision}` },
         ],
@@ -1119,6 +1130,8 @@ export const FACTORIAL_TOOLS: ToolDefinition[] = [
     returnsUpstreamContent: true,
     summary: 'Planned shift.',
     upstream: [
+      { access: 'read', method: 'GET', path: `${API_PREFIX}/employees/employees` },
+      { access: 'read', method: 'GET', path: `${API_PREFIX}/employees/employees/{employeeId}` },
       { access: 'read', method: 'GET', path: `${API_PREFIX}/api_public/credentials` },
       { access: 'write', method: 'POST', path: `${API_PREFIX}/shift_management/shifts` },
     ],
@@ -1137,6 +1150,8 @@ export const FACTORIAL_TOOLS: ToolDefinition[] = [
     returnsUpstreamContent: true,
     summary: 'Planned shifts.',
     upstream: [
+      { access: 'read', method: 'GET', path: `${API_PREFIX}/employees/employees` },
+      { access: 'read', method: 'GET', path: `${API_PREFIX}/employees/employees/{employeeId}` },
       { access: 'read', method: 'GET', path: `${API_PREFIX}/api_public/credentials` },
       { access: 'write', method: 'POST', path: `${API_PREFIX}/shift_management/shifts` },
     ],
@@ -1175,6 +1190,9 @@ export const FACTORIAL_TOOLS: ToolDefinition[] = [
     returnsUpstreamContent: true,
     summary: 'Removed planned shift.',
     upstream: [
+      { access: 'read', method: 'GET', path: `${API_PREFIX}/employees/employees` },
+      { access: 'read', method: 'GET', path: `${API_PREFIX}/api_public/credentials` },
+      { access: 'read', method: 'GET', path: `${API_PREFIX}/employees/employees/{employeeId}` },
       { access: 'read', method: 'GET', path: `${API_PREFIX}/shift_management/shifts/{shiftId}` },
       { access: 'write', method: 'DELETE', path: `${API_PREFIX}/shift_management/shifts/{shiftId}` },
     ],
