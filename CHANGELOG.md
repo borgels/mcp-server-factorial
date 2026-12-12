@@ -2,7 +2,7 @@
 
 ## 0.1.1
 
-- HR's tools never add or correct the person's own clock records (, ): the person asks with  or , as any employee does.
+- HR's tools never add or correct the person's own clock records (`create_clock_record`, `update_clock_record`): the person asks with `request_my_clock_record` or `request_my_clock_correction`, as any employee does.
 
 ## 0.1.0
 
