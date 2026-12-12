@@ -8,11 +8,13 @@ import {
   credentials,
   fullName,
   idOf,
+  isCallersOwn,
   isoDate,
   listAll,
   myEmployeeId,
   myTeam,
   NotInTeamError,
+  OwnCaseError,
   record,
   RefusedChangeError,
   text,
@@ -401,10 +403,10 @@ export async function updateEmployee(client: UpstreamClient, input: EmployeeUpda
   if (input.managerId === input.employeeId || input.timeoffManagerId === input.employeeId) {
     throw new RefusedChangeError('an employee cannot be their own manager');
   }
-  const caller = await callerEmployeeId(client);
-  if (caller !== undefined && caller === input.employeeId) {
-    throw new RefusedChangeError('you cannot change your own employee record here');
+  if (await isCallersOwn(client, input.employeeId)) {
+    throw new OwnCaseError('you cannot change your own employee record here');
   }
+  const caller = await callerEmployeeId(client);
   // The manager and time-off manager decide a team in Factorial, and so a team lead's reach here: nobody makes
   // themselves anyone's manager through this tool.
   if (caller !== undefined && (input.managerId === caller || input.timeoffManagerId === caller)) {
@@ -493,7 +495,11 @@ function leaveBody(employeeId: string, input: NewLeave): Row {
 }
 
 export async function createLeave(client: UpstreamClient, input: NewLeave & { employeeId: string }) {
-  return leaveView(record(await client.post(`${P}/timeoff/leaves`, leaveBody(input.employeeId, input))));
+  const body = leaveBody(input.employeeId, input);
+  if (await isCallersOwn(client, input.employeeId)) {
+    throw new OwnCaseError('your own leave is asked for with request_my_leave and decided by your approver');
+  }
+  return leaveView(record(await client.post(`${P}/timeoff/leaves`, body)));
 }
 
 export async function requestMyLeave(client: UpstreamClient, input: NewLeave) {
@@ -520,8 +526,7 @@ async function decide(client: UpstreamClient, leaveId: string, decision: 'approv
 
 export async function decideLeave(client: UpstreamClient, input: { leaveId: string }, decision: 'approve' | 'reject') {
   const leave = await readLeave(client, input.leaveId);
-  const caller = await callerEmployeeId(client);
-  if (caller !== undefined && idOf(leave.employee_id) === caller) throw new RefusedChangeError('you cannot decide on your own leave');
+  if (await isCallersOwn(client, idOf(leave.employee_id))) throw new OwnCaseError('you cannot decide on your own leave');
   return decide(client, input.leaveId, decision, leave);
 }
 
@@ -531,6 +536,13 @@ export async function decideTeamLeave(client: UpstreamClient, input: { leaveId: 
   const employee = idOf(leave.employee_id);
   if (employee === team.me) throw new RefusedChangeError('you cannot decide on your own leave');
   if (employee === null || !team.members.has(employee)) throw new NotInTeamError();
+  // A leave is decided by the employee's time-off approver in Factorial (their manager when none is set), not by
+  // everyone who leads them: a team lead sees the team's leave but decides only where Factorial makes them approver.
+  const row = team.employees.get(employee);
+  const approver = idOf(row?.timeoff_manager_id) ?? idOf(row?.manager_id);
+  if (approver !== team.me) {
+    throw new RefusedChangeError('only the time-off approver in Factorial decides this leave');
+  }
   return decide(client, input.leaveId, decision, leave);
 }
 
@@ -549,9 +561,8 @@ async function deletePendingLeave(client: UpstreamClient, leave: Row, leaveId: s
 
 export async function deleteLeave(client: UpstreamClient, input: { leaveId: string }) {
   const leave = await readLeave(client, input.leaveId);
-  const caller = await callerEmployeeId(client);
-  if (caller !== undefined && idOf(leave.employee_id) === caller) {
-    throw new RefusedChangeError('your own leave is withdrawn with cancel_my_leave');
+  if (await isCallersOwn(client, idOf(leave.employee_id))) {
+    throw new OwnCaseError('your own leave is withdrawn with cancel_my_leave');
   }
   return deletePendingLeave(client, leave, input.leaveId);
 }
@@ -774,9 +785,8 @@ function clockBody(employeeId: string, input: NewClockRecord): Row {
 
 /** The person's own time register is changed by request (request_my_clock_*), never directly through HR's tools. */
 async function refuseOwnRecord(client: UpstreamClient, employeeId: string | null): Promise<void> {
-  const caller = await callerEmployeeId(client);
-  if (caller !== undefined && caller === employeeId) {
-    throw new RefusedChangeError('your own time register is changed by a request to your approver');
+  if (await isCallersOwn(client, employeeId)) {
+    throw new OwnCaseError('your own time register is changed by a request to your approver');
   }
 }
 
@@ -955,8 +965,7 @@ async function decideOvertimeRow(client: UpstreamClient, requestId: string, requ
 
 export async function decideOvertime(client: UpstreamClient, input: { requestId: string; reason?: string }, decision: 'approve' | 'reject') {
   const request = await readOvertime(client, input.requestId);
-  const caller = await callerEmployeeId(client);
-  if (caller !== undefined && idOf(request.employee_id) === caller) throw new RefusedChangeError('you cannot decide on your own overtime');
+  if (await isCallersOwn(client, idOf(request.employee_id))) throw new OwnCaseError('you cannot decide on your own overtime');
   return decideOvertimeRow(client, input.requestId, request, decision, input.reason);
 }
 
@@ -1056,7 +1065,13 @@ async function companyId(client: UpstreamClient): Promise<string> {
   return id;
 }
 
+/** HR plans and removes other people's shifts; the person's own rota is planned by their manager. */
+async function refuseOwnShift(client: UpstreamClient, employeeId: string | null): Promise<void> {
+  if (await isCallersOwn(client, employeeId)) throw new OwnCaseError('your own shifts are planned by your manager');
+}
+
 export async function createPlannedShift(client: UpstreamClient, input: NewPlannedShift) {
+  await refuseOwnShift(client, input.employeeId);
   const company = await companyId(client);
   return plannedShiftView(record(await client.post(`${P}/shift_management/shifts`, plannedShiftBody(company, input))));
 }
@@ -1068,9 +1083,12 @@ export async function createPlannedShifts(client: UpstreamClient, input: { items
   const company = await companyId(client);
   return runBatch(input.items, {
     check: item => shiftTimesProblem(item),
-    sendOne: item => rowWrite(client.post(`${P}/shift_management/shifts`, plannedShiftBody(company, item))).then(answer => plannedShiftView(record(answer))),
+    sendOne: async item => {
+      await refuseOwnShift(client, item.employeeId);
+      return rowWrite(client.post(`${P}/shift_management/shifts`, plannedShiftBody(company, item))).then(answer => plannedShiftView(record(answer)));
+    },
     describeError,
-    notSent: refusedPerson,
+    notSent: error => refusedPerson(error) || error instanceof OwnCaseError,
     stopOn: refusedPerson,
   });
 }
@@ -1078,14 +1096,17 @@ export async function createPlannedShifts(client: UpstreamClient, input: { items
 export async function createTeamPlannedShift(client: UpstreamClient, input: NewPlannedShift) {
   const team = await myTeam(client);
   if (!team.members.has(input.employeeId)) throw new NotInTeamError();
-  return createPlannedShift(client, input);
+  const company = await companyId(client);
+  return plannedShiftView(record(await client.post(`${P}/shift_management/shifts`, plannedShiftBody(company, input))));
 }
 
 async function deleteFuturePlannedShift(client: UpstreamClient, shiftId: string, allowed?: Set<string>) {
   const shift = record(await client.get(`${P}/shift_management/shifts/${encodePathParam(shiftId, 'shiftId')}`));
+  const employee = idOf(shift.employee_id);
   if (allowed) {
-    const employee = idOf(shift.employee_id);
     if (employee === null || !allowed.has(employee)) throw new NotInTeamError();
+  } else {
+    await refuseOwnShift(client, employee);
   }
   const start = momentOf(shift.start_at);
   if (start === undefined) throw new RefusedChangeError('Factorial did not give a start time that can be checked');

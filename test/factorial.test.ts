@@ -69,6 +69,8 @@ function company(extra: Handler = () => undefined): Handler {
       return page(emails.length ? EMPLOYEES.filter(e => emails.includes(e.email)) : EMPLOYEES);
     }
     if (path === 'teams/teams') return page(TEAMS);
+    const one = /^employees\/employees\/([^/]+)$/.exec(path);
+    if (one) return EMPLOYEES.find(e => String(e.id) === one[1]);
     return undefined;
   };
 }
@@ -749,6 +751,52 @@ describe('the review of the intake in Duks', () => {
     const unknown = factorial(company(path => (path === 'attendance/shifts/s8' ? { id: 's8', date: '2099-03-02' } : undefined)));
     expect((await unknown.gw.callTool('update_clock_record', { recordId: 's8', observations: 'x' }, own)).isError).toBe(true);
     expect(unknown.writes()).toEqual([]);
+    expect(writes()).toEqual([]);
+  });
+});
+
+describe('the own case, after the value and security review of 0.1.1 (#11)', () => {
+  const leaveOf = (employee: number) => ({ id: 'l9', employee_id: employee, approved: null, start_on: future });
+
+  it("lets only the time-off approver (or the manager when none is set) decide a team member's leave", async () => {
+    const { gw, writes } = factorial(company(path => (path === 'timeoff/leaves/l9' ? leaveOf(4) : undefined)));
+    // Employee 4 is in a team the person leads, but the person is neither their manager nor their time-off approver.
+    const result = await gw.callTool('approve_team_leave', { leaveId: 'l9' }, { actAs: { email: ME } });
+    expect(result.isError).toBe(true);
+    expect(texts(result).join(' ')).toContain('time-off approver');
+    expect(writes()).toEqual([]);
+  });
+
+  it('refuses HR registering their own leave or planning, or removing, their own shift', async () => {
+    const startAt = '2099-03-01T08:00:00+01:00';
+    const { gw, writes } = factorial(
+      company(path => (path === 'shift_management/shifts/s1' ? { id: 's1', employee_id: 1, start_at: startAt } : undefined)),
+    );
+    const own = { actAs: { email: ME } };
+    const leave = await gw.callTool('create_leave', { employeeId: '1', leaveTypeId: 'lt1', startOn: future, finishOn: future }, own);
+    expect(leave.isError).toBe(true);
+    const shift = await gw.callTool('create_planned_shift', { employeeId: '1', startAt, endAt: '2099-03-01T16:00:00+01:00' }, own);
+    expect(shift.isError).toBe(true);
+    const removed = await gw.callTool('delete_planned_shift', { shiftId: 's1' }, own);
+    expect(removed.isError).toBe(true);
+    expect(writes()).toEqual([]);
+  });
+
+  it('holds the person to their own case by the login email when the work email in Factorial is another', async () => {
+    const private_ = 'hr.person@example.test';
+    const people = [...EMPLOYEES, { id: 7, email: 'hr@demobyg.factorial', login_email: private_, active: true }];
+    const { gw, writes } = factorial((path, url) => {
+      if (path === 'employees/employees') {
+        const emails = url.searchParams.getAll('emails[]');
+        return page(emails.length ? people.filter(e => emails.includes(e.email)) : people);
+      }
+      if (path === 'employees/employees/7') return people[6];
+      if (path === 'timeoff/leaves/l9') return leaveOf(7);
+      return undefined;
+    });
+    const result = await gw.callTool('approve_leave', { leaveId: 'l9' }, { actAs: { email: private_ } });
+    expect(result.isError).toBe(true);
+    expect(texts(result).join(' ')).toContain('your own leave');
     expect(writes()).toEqual([]);
   });
 });

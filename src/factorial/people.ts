@@ -1,5 +1,6 @@
 import { ActAsRefusedError } from '../act-as.js';
 import { nestedFailuresAsStatus } from '../errors.js';
+import { encodePathParam } from '../path-params.js';
 import { API_PREFIX, type QueryValue, type UpstreamClient } from './client.js';
 import { currentActAs } from './policy.js';
 
@@ -140,6 +141,31 @@ export async function callerEmployeeId(client: UpstreamClient): Promise<string |
   const ids = await employeesWithEmail(client, actAs.email);
   if (ids.length > 1) throw new ActAsRefusedError('no_user');
   return ids[0];
+}
+
+/**
+ * Whether a company-wide change is about the person themselves. True when the person's employee (callerEmployeeId) is
+ * the one given, and also when the host gave a person and the employee's work or login email is that person's address:
+ * so the check never depends on the email lookup finding the person (an HR person whose work email in Factorial differs
+ * from the address they sign in with is still held to their own case). An employee that cannot be read refuses the call.
+ */
+export async function isCallersOwn(client: UpstreamClient, employeeId: string | null): Promise<boolean> {
+  const caller = await callerEmployeeId(client);
+  if (caller !== undefined && employeeId !== null && caller === employeeId) return true;
+  const actAs = currentActAs();
+  if (actAs === undefined || employeeId === null) return false;
+  const row = record(await client.get(`${API_PREFIX}/employees/employees/${encodePathParam(employeeId, 'employeeId')}`));
+  if (idOf(row.id) !== employeeId) throw new RefusedChangeError('Factorial did not say whose employee record it is');
+  const email = actAs.email.trim().toLowerCase();
+  return sameEmail(row.email, email) || sameEmail(row.login_email, email);
+}
+
+/** Refuses a change about the person's own case (our own text); a row with this error in a batch was never sent. */
+export class OwnCaseError extends Error {
+  constructor(reason: string) {
+    super(`Refused: ${reason}; nothing was changed.`);
+    this.name = 'OwnCaseError';
+  }
 }
 
 export interface Team {

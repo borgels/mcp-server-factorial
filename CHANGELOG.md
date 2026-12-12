@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.2
+
+- The person's own case is also found by email: a company-wide change (deciding or deleting a leave or an overtime request, changing an employee, adding or correcting a clock record) is refused when the employee's work or login email is the person's address, even when the person's own employee could not be found by their work email.
+- HR cannot register their own leave (`create_leave`) or plan or remove their own shifts (`create_planned_shift`, `create_planned_shifts`, `delete_planned_shift`); in a batch such a row is `failed` and was never sent.
+- A team member's leave is decided (`approve_team_leave`, `reject_team_leave`) only by their time-off approver in Factorial, or by their manager when none is set; a team lead who is neither can still see it.
+
 ## 0.1.1
 
 - HR's tools never add or correct the person's own clock records (`create_clock_record`, `update_clock_record`): the person asks with `request_my_clock_record` or `request_my_clock_correction`, as any employee does.
