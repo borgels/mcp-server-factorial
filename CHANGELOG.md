@@ -2,9 +2,9 @@
 
 ## 0.1.2
 
-- The person's own case is also found by email: a company-wide change (deciding or deleting a leave or an overtime request, changing an employee, adding or correcting a clock record) is refused when the employee's work or login email is the person's address, even when the person's own employee could not be found by their work email.
+- The person's own case is also found by email: a company-wide change (deciding or deleting a leave or an overtime request, changing an employee, adding or correcting a clock record) is refused when the employee's work or login email is the person's address, even when the person's own employee could not be found by their work email. An owner Factorial does not give, or an employee read without both addresses, refuses the change.
 - HR cannot register their own leave (`create_leave`) or plan or remove their own shifts (`create_planned_shift`, `create_planned_shifts`, `delete_planned_shift`); in a batch such a row is `failed` and was never sent.
-- A team member's leave is decided (`approve_team_leave`, `reject_team_leave`) only by their time-off approver in Factorial, or by their manager when none is set; a team lead who is neither can still see it.
+- A team member's leave is decided (`approve_team_leave`, `reject_team_leave`) only by their time-off approver in Factorial, or by their manager when Factorial gives the approver as empty; an approver that is left out or not an id refuses; a team lead who is neither can still see it.
 
 ## 0.1.1
 

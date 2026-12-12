@@ -843,6 +843,7 @@ export const FIXED_CORPUS: readonly string[] = [
   "timeoff/leave_types",
   "timeoff/leaves",
   "timeoffManagerId",
+  "timeoff_manager_id",
   "timeoutMs",
   "too deep",
   "tool is disabled on this instance ",

@@ -159,11 +159,10 @@ export async function isCallersOwn(client: UpstreamClient, employeeId: string | 
   if (actAs === undefined) return false;
   const row = record(await client.get(`${API_PREFIX}/employees/employees/${encodePathParam(employeeId, 'employeeId')}`));
   if (idOf(row.id) !== employeeId) throw new RefusedChangeError('Factorial did not say whose employee record it is');
-  // The addresses must be there to compare: an answer that leaves both out, or gives one that is not a text, proves
+  // Both addresses must be there to compare: an answer that leaves one out, or gives one that is not a text, proves
   // nothing about whose it is. An address that is given as empty (null) is no address.
   const given = (value: unknown) => value === null || typeof value === 'string';
-  if (!('email' in row) && !('login_email' in row)) throw new RefusedChangeError('Factorial did not say whose it is');
-  if (('email' in row && !given(row.email)) || ('login_email' in row && !given(row.login_email))) {
+  if (!('email' in row) || !('login_email' in row) || !given(row.email) || !given(row.login_email)) {
     throw new RefusedChangeError('Factorial did not say whose it is');
   }
   const email = actAs.email.trim().toLowerCase();

@@ -538,9 +538,11 @@ export async function decideTeamLeave(client: UpstreamClient, input: { leaveId: 
   if (employee === null || !team.members.has(employee)) throw new NotInTeamError();
   // A leave is decided by the employee's time-off approver in Factorial (their manager when none is set), not by
   // everyone who leads them: a team lead sees the team's leave but decides only where Factorial makes them approver.
+  // Only an approver Factorial gives as empty (null) falls back to the manager; one left out or not an id is unknown.
   const row = team.employees.get(employee);
-  const approver = idOf(row?.timeoff_manager_id) ?? idOf(row?.manager_id);
-  if (approver !== team.me) {
+  const given = row !== undefined && 'timeoff_manager_id' in row ? row.timeoff_manager_id : undefined;
+  const approver = given === null ? idOf(row?.manager_id) : idOf(given);
+  if (approver === null || approver !== team.me) {
     throw new RefusedChangeError('only the time-off approver in Factorial decides this leave');
   }
   return decide(client, input.leaveId, decision, leave);
