@@ -1119,6 +1119,11 @@ async function deleteFuturePlannedShift(client: UpstreamClient, shiftId: string,
   const start = momentOf(shift.start_at);
   if (start === undefined) throw new RefusedChangeError('Factorial did not give a start time that can be checked');
   if (start <= Date.now()) throw new RefusedChangeError('the shift has already begun');
+  // A published shift has been shown to the employee, so it has had an effect outside the plan: only a draft is
+  // removed here. A state Factorial does not give, or one that is not known, refuses the delete.
+  if (text(shift.state) !== 'draft') {
+    throw new RefusedChangeError('only a shift that is still a draft can be removed; a published shift is changed in Factorial');
+  }
   await client.delete(`${P}/shift_management/shifts/${encodePathParam(shiftId, 'shiftId')}`);
   return { deleted: true, shift: plannedShiftView(shift) };
 }

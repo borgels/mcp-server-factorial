@@ -270,7 +270,7 @@ const fakeFactorial = async (input: string | URL | Request, init?: RequestInit) 
   if (id !== undefined) {
     if (path.startsWith('timeoff/leaves/')) return Response.json({ id, employee_id: id === 'mine' ? '1' : '2', approved: null, start_on: '2099-01-01' });
     if (path.startsWith('attendance/shifts/')) return Response.json({ id, employee_id: id === 'r2' ? '2' : '1' });
-    if (path.startsWith('shift_management/shifts/')) return Response.json({ id, employee_id: '2', start_at: '2099-01-07T08:00:00Z' });
+    if (path.startsWith('shift_management/shifts/')) return Response.json({ id, employee_id: '2', start_at: '2099-01-07T08:00:00Z', state: 'draft' });
     if (path.startsWith('tasks/tasks/')) return Response.json({ id, assignee_ids: [1] });
     if (path.startsWith('attendance/overtime_requests/')) return Response.json({ id, employee_id: '2', status: 'pending' });
     if (path.startsWith('employees/employees/')) return Response.json({ id, full_name: 'Ana Blanco', email: 'ana@demo.factorial', login_email: null, manager_id: 2 });

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.4
+
+- A planned shift is removed (`delete_planned_shift`, `delete_team_planned_shift`) only while it is a draft in Factorial: a published shift has been shown to the employee, and a state that is missing or unknown refuses the delete before anything is sent.
+
 ## 0.1.3
 
 - `update_employee` no longer changes an employee's manager or time-off approver (`managerId`, `timeoffManagerId`): they decide who is in a team lead's team and who approves whose leave, so they are permissions, and a call with either is refused before anything is sent.
