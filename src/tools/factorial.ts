@@ -1181,7 +1181,7 @@ export const FACTORIAL_TOOLS: ToolDefinition[] = [
   defineTool({
     name: 'factorial_delete_planned_shift',
     title: 'Remove a planned shift (Factorial)',
-    description: 'Remove a planned shift that has not begun; checked right before.',
+    description: 'Remove a planned shift that is still a draft and has not begun; checked right before. A published shift is changed in Factorial.',
     inputShape: { shiftId: idSchema.describe('Planned shift id.') },
     outputShape: deletedShift,
     annotations: WRITE_TOOL_ANNOTATIONS,
@@ -1202,7 +1202,7 @@ export const FACTORIAL_TOOLS: ToolDefinition[] = [
     name: 'factorial_delete_team_planned_shift',
     team: true,
     title: "Remove a planned shift in my team (Factorial)",
-    description: `Remove a planned shift of someone in the person's team that has not begun; checked right before. ${teamNote}`,
+    description: `Remove a planned shift of someone in the person's team that is still a draft and has not begun; checked right before. A published shift is changed in Factorial. ${teamNote}`,
     inputShape: { shiftId: idSchema.describe('Planned shift id.') },
     outputShape: deletedShift,
     annotations: WRITE_TOOL_ANNOTATIONS,

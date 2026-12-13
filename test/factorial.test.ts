@@ -269,14 +269,17 @@ describe('checks right before a change', () => {
     expect(theirs.writes()).toEqual([]);
   });
 
-  it('removes only a planned shift that has not begun', async () => {
-    for (const [start, allowed] of [
-      ['2099-03-01T08:00:00Z', true],
-      ['2020-03-01T08:00:00Z', false],
+  it('removes only a planned shift that is a draft and has not begun', async () => {
+    for (const [start, state, allowed] of [
+      ['2099-03-01T08:00:00Z', 'draft', true],
+      ['2020-03-01T08:00:00Z', 'draft', false],
+      ['2099-03-01T08:00:00Z', 'published', false],
+      ['2099-03-01T08:00:00Z', undefined, false],
+      ['2099-03-01T08:00:00Z', 'something else', false],
     ] as const) {
-      const { gw, writes } = factorial(path => (path === 'shift_management/shifts/s1' ? { id: 's1', employee_id: 2, start_at: start } : undefined));
+      const { gw, writes } = factorial(path => (path === 'shift_management/shifts/s1' ? { id: 's1', employee_id: 2, start_at: start, ...(state === undefined ? {} : { state }) } : undefined));
       const result = await gw.callTool('delete_planned_shift', { shiftId: 's1' });
-      expect(result.isError === true, start).toBe(!allowed);
+      expect(result.isError === true, `${start} ${state}`).toBe(!allowed);
       expect(writes().length).toBe(allowed ? 1 : 0);
     }
   });

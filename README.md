@@ -81,8 +81,8 @@ The MCP tool names have the prefix `factorial_` (the gateway catalog has them wi
 | `create_planned_shift` | write | Plan a shift for an employee. |
 | `create_planned_shifts` | write, batch | Plan up to 200 shifts in one call. |
 | `create_team_planned_shift` | write, team | Plan a shift for someone in the team. |
-| `delete_planned_shift` | write | Remove a planned shift that has not begun. |
-| `delete_team_planned_shift` | write, team | Remove a team member's planned shift that has not begun. |
+| `delete_planned_shift` | write | Remove a planned shift that is still a draft and has not begun. |
+| `delete_team_planned_shift` | write, team | Remove a team member's planned shift that is still a draft and has not begun. |
 | `list_documents` | read | Documents by name, employee and folder, with signature status and signees; filter on signature status. |
 | `list_my_documents` | read, self | The person's own documents. |
 | `list_my_tasks` | read, self | Tasks assigned to the person. |
