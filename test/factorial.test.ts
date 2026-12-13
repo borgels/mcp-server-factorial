@@ -603,7 +603,8 @@ describe('the review of PR #5 (Codex and the value review)', () => {
   it('names the employees in lists, and gives balances with unit, period and carry-over', async () => {
     const { gw } = factorial(path => {
       if (path === 'employees/employees') return page([{ id: 2, access_id: 'acc2', full_name: 'Ana Blanco' }]);
-      if (path === 'timeoff/allowances') return page([{ id: 10, name: 'Vacaciones', allowance_type: 'days' }]);
+      if (path === 'timeoff/allowances') return page([{ id: 10, name: 'Vacaciones', allowance_type: 'days', leave_type_ids: [5] }]);
+      if (path === 'timeoff/leave_types') return page([{ id: 5, name: 'Vacaciones', identifier: 'holiday' }]);
       if (path === 'timeoff/allowance_stats') {
         return page([
           {
@@ -643,6 +644,46 @@ describe('the review of PR #5 (Codex and the value review)', () => {
     expect(documents.documents).toEqual([expect.objectContaining({ id: 'd1', employeeName: 'Ana Blanco', signees: [{ accessId: 'acc2', name: 'Ana Blanco' }] })]);
     const shifts = (await gw.callTool('list_planned_shifts', { from: '2099-03-07', to: '2099-03-07' })).structuredContent as { shifts: Array<Record<string, unknown>> };
     expect(shifts.shifts[0]?.employeeName).toBe('Ana Blanco');
+  });
+
+  it("never gives someone else's sick leave balance: only holiday and time off in lieu, and the person's own in full", async () => {
+    const stat = (employee: number, allowance: number) => ({ employee_id: employee, allowance_id: allowance, available_days: '1.0', used_days: '4.0', cycles: [] });
+    const { gw } = factorial(
+      company((path, url) => {
+        if (path === 'timeoff/allowances') {
+          return page([
+            { id: 10, name: 'Vacaciones', allowance_type: 'days', leave_type_ids: [50] },
+            { id: 11, name: 'Bolsa de horas', allowance_type: 'hours', source_units: 'overtime_units', leave_type_ids: [51] },
+            { id: 12, name: 'Baja por enfermedad', allowance_type: 'days', leave_type_ids: [52] },
+            { id: 13, name: 'Vacaciones y médico', allowance_type: 'days', leave_type_ids: [50, 52] },
+            { id: 14, name: 'Sin tipos', allowance_type: 'days' },
+          ]);
+        }
+        if (path === 'timeoff/leave_types') {
+          return page([
+            { id: 50, name: 'Vacaciones', identifier: 'holiday' },
+            { id: 51, name: 'Compensación', identifier: 'custom' },
+            { id: 52, name: 'Enfermedad', identifier: 'sick_leave' },
+          ]);
+        }
+        if (path === 'timeoff/allowance_stats') {
+          const wanted = url.searchParams.getAll('employee_ids[]');
+          const people = wanted.length ? wanted.map(Number) : [1, 2, 4];
+          return page(people.flatMap(employee => [10, 11, 12, 13, 14].map(allowance => stat(employee, allowance))));
+        }
+        return undefined;
+      }),
+    );
+    const allowancesOf = async (tool: string) => {
+      const result = await gw.callTool(tool, {}, { actAs: { email: ME } });
+      expect(result.isError, tool).toBeUndefined();
+      return [...new Set((result.structuredContent as { balances: Array<{ allowance: string | null }> }).balances.map(row => row.allowance))].sort();
+    };
+    expect(await allowancesOf('list_balances')).toEqual(['Bolsa de horas', 'Vacaciones']);
+    expect(await allowancesOf('list_team_balances')).toEqual(['Bolsa de horas', 'Vacaciones']);
+    expect(await allowancesOf('list_my_balances')).toEqual(['Baja por enfermedad', 'Bolsa de horas', 'Sin tipos', 'Vacaciones', 'Vacaciones y médico']);
+    const all = await gw.callTool('list_balances', {}, { actAs: { email: ME } });
+    expect(JSON.stringify(all)).not.toMatch(/enfermedad|médico|"12"|"13"/i);
   });
 
   it('asks for the planned shifts up to the end of the last day, and expenses including the last day', async () => {

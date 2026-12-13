@@ -52,9 +52,9 @@ The MCP tool names have the prefix `factorial_` (the gateway catalog has them wi
 | `delete_leave` | write | Delete a pending leave that has not begun. |
 | `approve_leave`, `reject_leave` | write | Decide on a pending leave of any employee but the person the call is made for. |
 | `approve_team_leave`, `reject_team_leave` | write, team | Decide on a pending leave in the team; never the person's own. |
-| `list_balances` | read | Time-off balances of all employees or one: unit, period, total, used, available, carry-over and its expiry, scheduled. |
+| `list_balances` | read | Holiday and time off in lieu balances of all employees or one: unit, period, total, used, available, carry-over and its expiry, scheduled. Never other balances, such as sick leave. |
 | `list_my_balances` | read, self | The person's own balances. |
-| `list_team_balances` | read, team | The team's balances. |
+| `list_team_balances` | read, team | The team's holiday and time off in lieu balances. Never other balances, such as sick leave. |
 | `list_clock_records` | read | Clock-in and clock-out records in a period, without location. |
 | `list_my_clock_records` | read, self | The person's own clock records. |
 | `list_team_clock_records` | read, team | The team's clock records. |
@@ -105,7 +105,7 @@ The MCP tool names have the prefix `factorial_` (the gateway catalog has them wi
 
 ## What is deliberately not exposed
 
-- **Personal data.** Whatever the token may read, an answer never holds an employee's national identifier or identity document, social security number, bank account or SWIFT code, home address, birthday, age, gender, nationality, personal email, emergency contact, disability, or the reason or notes of a termination. A leave is given without its type, the employee's description and reason and any medical field, since those can be health data (a type such as sick leave tells it). Clock records are given without their geolocation.
+- **Personal data.** Whatever the token may read, an answer never holds an employee's national identifier or identity document, social security number, bank account or SWIFT code, home address, birthday, age, gender, nationality, personal email, emergency contact, disability, or the reason or notes of a termination. A leave is given without its type, the employee's description and reason and any medical field, since those can be health data (a type such as sick leave tells it). Someone else's balance is given only for holiday (every leave type drawing on it has Factorial's holiday identifier) and time off in lieu (funded by overtime); any other, or one that cannot be told, is left out, since a balance's name and use can tell the same. Clock records are given without their geolocation.
 - **Not covered in 0.1.0.** Payroll, compensations and salaries, banking, finance and procurement, contracts and contract versions, performance reviews, trainings, IT management, custom fields, webhooks and Factorial's settings.
 - **Never.** No tool approves, pays or reimburses an expense, runs payroll, changes bank or identity details, terminates an employee, changes roles or permissions, or deletes a clock record.
 

@@ -572,23 +572,54 @@ async function allowances(client: UpstreamClient): Promise<Map<string, Allowance
     const id = idOf(row.id);
     if (id === null) continue;
     const unit = row.allowance_type === 'days' || row.allowance_type === 'hours' ? row.allowance_type : null;
-    info.set(id, { name: text(row.name), unit });
+    const leaveTypeIds = Array.isArray(row.leave_type_ids) ? row.leave_type_ids.map(idOf) : [];
+    info.set(id, {
+      name: text(row.name),
+      unit,
+      overtime: row.source_units === 'overtime_units',
+      leaveTypeIds: leaveTypeIds.every(typeId => typeId !== null) ? (leaveTypeIds as string[]) : [],
+    });
   }
   return info;
+}
+
+/** Factorial's identifiers of a holiday leave type: the only kind whose balance is shown for someone else. */
+const HOLIDAY_IDENTIFIERS = new Set(['holiday', 'holidays', 'vacation', 'vacations']);
+
+/**
+ * The allowances whose balances may be shown for someone else: holiday (every leave type drawing on it is a holiday
+ * type) or time off in lieu (funded by overtime). Any other, e.g. sick leave, or one that cannot be told, is left out:
+ * a balance by its name and use can be health data.
+ */
+async function shareableAllowances(client: UpstreamClient, info: ReadonlyMap<string, AllowanceInfo>): Promise<Set<string>> {
+  const { rows } = await listAll(client, 'timeoff/leave_types', {}, 5);
+  const holidayTypes = new Set<string>();
+  for (const row of rows) {
+    const id = idOf(row.id);
+    if (id !== null && typeof row.identifier === 'string' && HOLIDAY_IDENTIFIERS.has(row.identifier.trim().toLowerCase())) holidayTypes.add(id);
+  }
+  const shareable = new Set<string>();
+  for (const [id, allowance] of info) {
+    const types = allowance.leaveTypeIds ?? [];
+    if (allowance.overtime === true || (types.length > 0 && types.every(type => holidayTypes.has(type)))) shareable.add(id);
+  }
+  return shareable;
 }
 
 /** Factorial reads at most 25 employees' balances per request. */
 const BALANCE_CHUNK = 25;
 
-async function balancesFor(client: UpstreamClient, employees: string[] | undefined, referenceDate?: string, withNames = true) {
+/** Balances of the employees (all when undefined). Others' balances (`own` false) only of shareable allowances. */
+async function balancesFor(client: UpstreamClient, employees: string[] | undefined, referenceDate?: string, withNames = true, own = false) {
   if (employees !== undefined && employees.length === 0) return { balances: [], truncated: false };
   const rows: Row[] = [];
   let truncated = false;
   const chunks = employees === undefined ? [undefined] : Array.from({ length: Math.ceil(employees.length / BALANCE_CHUNK) }, (_, i) => employees.slice(i * BALANCE_CHUNK, (i + 1) * BALANCE_CHUNK));
   const info = await allowances(client);
+  const shareable = own ? undefined : await shareableAllowances(client, info);
   for (const chunk of chunks) {
     const stats = await listAll(client, 'timeoff/allowance_stats', { 'employee_ids[]': chunk, reference_date: referenceDate });
-    rows.push(...stats.rows);
+    rows.push(...(shareable === undefined ? stats.rows : stats.rows.filter(row => shareable.has(idOf(row.allowance_id) ?? ''))));
     truncated ||= stats.truncated;
   }
   const names = withNames ? await namesFor(client, rows) : {};
@@ -601,7 +632,7 @@ export async function listBalances(client: UpstreamClient, input: { employeeId?:
 
 export async function listMyBalances(client: UpstreamClient, input: { referenceDate?: string }) {
   const me = await myEmployeeId(client);
-  const answer = await balancesFor(client, [me], input.referenceDate, false);
+  const answer = await balancesFor(client, [me], input.referenceDate, false, true);
   return { ...answer, balances: answer.balances.filter(row => row.employeeId === me) };
 }
 

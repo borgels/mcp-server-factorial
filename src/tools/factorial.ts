@@ -628,7 +628,7 @@ export const FACTORIAL_TOOLS: ToolDefinition[] = [
   defineTool({
     name: 'factorial_list_balances',
     title: 'Time-off balances (Factorial)',
-    description: 'Holiday and other time-off balances for all employees or one: unit (days or hours), the period they belong to, total, used, available, carried over and when it expires, and what is approved for later.',
+    description: 'Holiday and time off in lieu balances for all employees or one: unit (days or hours), the period they belong to, total, used, available, carried over and when it expires, and what is approved for later. Other balances, such as sick leave, can be health data and are left out.',
     inputShape: {
       employeeId: idSchema.optional().describe('Only this employee.'),
       referenceDate: dateSchema.optional().describe('Balance as of this day (default today).'),
@@ -641,6 +641,7 @@ export const FACTORIAL_TOOLS: ToolDefinition[] = [
       { access: 'read', method: 'GET', path: `${API_PREFIX}/employees/employees` },
       { access: 'read', method: 'GET', path: `${API_PREFIX}/timeoff/allowance_stats` },
       { access: 'read', method: 'GET', path: `${API_PREFIX}/timeoff/allowances` },
+      { access: 'read', method: 'GET', path: `${API_PREFIX}/timeoff/leave_types` },
     ],
     functions: [],
     handler: async (client, input) => listBalances(client, input),
@@ -668,7 +669,7 @@ export const FACTORIAL_TOOLS: ToolDefinition[] = [
     name: 'factorial_list_team_balances',
     team: true,
     title: "My team's time-off balances (Factorial)",
-    description: `Holiday and time-off balances of the person's team. ${teamNote}`,
+    description: `Holiday and time off in lieu balances of the person's team; other balances, such as sick leave, can be health data and are left out. ${teamNote}`,
     inputShape: { referenceDate: dateSchema.optional().describe('Balance as of this day (default today).') },
     outputShape: balanceList,
     annotations: READ_TOOL_ANNOTATIONS,
@@ -680,6 +681,7 @@ export const FACTORIAL_TOOLS: ToolDefinition[] = [
       { access: 'read', method: 'GET', path: `${API_PREFIX}/teams/teams` },
       { access: 'read', method: 'GET', path: `${API_PREFIX}/timeoff/allowance_stats` },
       { access: 'read', method: 'GET', path: `${API_PREFIX}/timeoff/allowances` },
+      { access: 'read', method: 'GET', path: `${API_PREFIX}/timeoff/leave_types` },
     ],
     functions: [],
     handler: async (client, input) => listTeamBalances(client, input),
