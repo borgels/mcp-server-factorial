@@ -243,12 +243,12 @@ export const FACTORIAL_TOOLS: ToolDefinition[] = [
   defineTool({
     name: 'factorial_list_org_units',
     title: 'List workplaces, legal entities and teams (Factorial)',
-    description: "The company's structure: workplaces, legal entities and teams (with member counts and team lead ids).",
+    description: "The company's structure: workplaces, legal entities and teams with member counts. No person is named in it.",
     inputShape: {},
     outputShape: {
       locations: z.array(z.strictObject({ id: z.string(), name: z.string().nullable(), city: z.string().nullable(), country: z.string().nullable(), timezone: z.string().nullable(), main: z.boolean().nullable() })),
       legalEntities: z.array(z.strictObject({ id: z.string(), legalName: z.string().nullable(), country: z.string().nullable(), currency: z.string().nullable() })),
-      teams: z.array(z.strictObject({ id: z.string(), name: z.string().nullable(), parentTeamId: z.string().nullable(), memberCount: z.number(), leadIds: z.array(z.string()) })),
+      teams: z.array(z.strictObject({ id: z.string(), name: z.string().nullable(), parentTeamId: z.string().nullable(), memberCount: z.number() })),
       truncated,
     },
     annotations: READ_TOOL_ANNOTATIONS,

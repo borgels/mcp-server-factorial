@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.5
+
+- A leave in an answer no longer carries its type (`leaveType`, `leaveTypeId`): a type such as sick leave is health data. Leaves still have their days, status and dates.
+- `list_org_units` no longer gives the team leads' employee ids (`leadIds`): the company's structure names no one.
+
 ## 0.1.4
 
 - A planned shift is removed (`delete_planned_shift`, `delete_team_planned_shift`) only while it is a draft in Factorial: a published shift has been shown to the employee, and a state that is missing or unknown refuses the delete before anything is sent.

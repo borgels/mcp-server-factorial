@@ -87,12 +87,14 @@ export function memberView(row: Row): z.infer<typeof memberShape> {
 
 export const leaveStatus = z.enum(['approved', 'rejected', 'pending', 'unknown']);
 
+/**
+ * A leave in a person's answer. The leave type is never part of it: its name (and its id, which list_leave_types turns
+ * into the name) tells sick leave from holiday, and that is health data. Only that it is a leave, its days and status.
+ */
 export const leaveShape = z.strictObject({
   id: z.string(),
   employeeId: z.string().nullable(),
   employeeName: z.string().nullable(),
-  leaveTypeId: z.string().nullable(),
-  leaveType: z.string().nullable(),
   startOn: date(),
   finishOn: date().describe('Last day (inclusive); null for an open-ended leave.'),
   halfDay: z.string().nullable(),
@@ -120,8 +122,6 @@ export function leaveView(row: Row): z.infer<typeof leaveShape> {
     id: idOf(row.id) ?? '',
     employeeId: idOf(row.employee_id),
     employeeName: text(row.employee_full_name),
-    leaveTypeId: idOf(row.leave_type_id),
-    leaveType: text(row.leave_type_name),
     startOn: isoDate(row.start_on),
     finishOn: isoDate(row.finish_on),
     halfDay: text(row.half_day),

@@ -512,7 +512,7 @@ export const FIXED_CORPUS: readonly string[] = [
   "The company holidays at the person's own workplace in a period. At most 400 days. ",
   "The company holidays in Factorial in a period, for all workplaces or one (Spain and Portugal have regional and local holidays per workplace). At most 400 days.",
   "The company's own identifier for the employee.",
-  "The company's structure: workplaces, legal entities and teams (with member counts and team lead ids).",
+  "The company's structure: workplaces, legal entities and teams with member counts. No person is named in it.",
   "The day of the overtime.",
   "The day the record belongs to.",
   "The embedding host has not enabled writes for this instance.",
