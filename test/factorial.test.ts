@@ -686,6 +686,22 @@ describe('the review of PR #5 (Codex and the value review)', () => {
     expect(JSON.stringify(all)).not.toMatch(/enfermedad|médico|"12"|"13"/i);
   });
 
+  it('says the balances are cut short when the leave types or allowances could not be read in full', async () => {
+    const { gw } = factorial(
+      company((path, url) => {
+        if (path === 'timeoff/allowances') return page([{ id: 10, name: 'Vacaciones', allowance_type: 'days', leave_type_ids: [50] }]);
+        if (path === 'timeoff/leave_types') {
+          const n = Number(url.searchParams.get('after_id') ?? '0');
+          return page([{ id: 100 + n, name: `Type ${n}`, identifier: 'custom' }], `${n + 1}`);
+        }
+        if (path === 'timeoff/allowance_stats') return page([{ employee_id: 2, allowance_id: 10, cycles: [] }]);
+        return undefined;
+      }),
+    );
+    const result = (await gw.callTool('list_balances', {}, { actAs: { email: ME } })).structuredContent as { balances: unknown[]; truncated: boolean };
+    expect(result).toEqual({ balances: [], truncated: true });
+  });
+
   it('asks for the planned shifts up to the end of the last day, and expenses including the last day', async () => {
     const { gw, calls } = factorial(() => undefined);
     await gw.callTool('list_planned_shifts', { from: '2099-03-07', to: '2099-03-07' });

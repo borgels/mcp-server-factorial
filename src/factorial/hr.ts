@@ -565,8 +565,8 @@ export async function cancelMyLeave(client: UpstreamClient, input: { leaveId: st
 
 // ----------------------------------------------------------------------------------------------------- balances
 
-async function allowances(client: UpstreamClient): Promise<Map<string, AllowanceInfo>> {
-  const { rows } = await listAll(client, 'timeoff/allowances', {}, 5);
+async function allowances(client: UpstreamClient): Promise<{ info: Map<string, AllowanceInfo>; truncated: boolean }> {
+  const { rows, truncated } = await listAll(client, 'timeoff/allowances', {}, 5);
   const info = new Map<string, AllowanceInfo>();
   for (const row of rows) {
     const id = idOf(row.id);
@@ -580,7 +580,7 @@ async function allowances(client: UpstreamClient): Promise<Map<string, Allowance
       leaveTypeIds: leaveTypeIds.every(typeId => typeId !== null) ? (leaveTypeIds as string[]) : [],
     });
   }
-  return info;
+  return { info, truncated };
 }
 
 /** Factorial's identifiers of a holiday leave type: the only kind whose balance is shown for someone else. */
@@ -591,8 +591,8 @@ const HOLIDAY_IDENTIFIERS = new Set(['holiday', 'holidays', 'vacation', 'vacatio
  * type) or time off in lieu (funded by overtime). Any other, e.g. sick leave, or one that cannot be told, is left out:
  * a balance by its name and use can be health data.
  */
-async function shareableAllowances(client: UpstreamClient, info: ReadonlyMap<string, AllowanceInfo>): Promise<Set<string>> {
-  const { rows } = await listAll(client, 'timeoff/leave_types', {}, 5);
+async function shareableAllowances(client: UpstreamClient, info: ReadonlyMap<string, AllowanceInfo>): Promise<{ shareable: Set<string>; truncated: boolean }> {
+  const { rows, truncated } = await listAll(client, 'timeoff/leave_types', {}, 5);
   const holidayTypes = new Set<string>();
   for (const row of rows) {
     const id = idOf(row.id);
@@ -603,7 +603,7 @@ async function shareableAllowances(client: UpstreamClient, info: ReadonlyMap<str
     const types = allowance.leaveTypeIds ?? [];
     if (allowance.overtime === true || (types.length > 0 && types.every(type => holidayTypes.has(type)))) shareable.add(id);
   }
-  return shareable;
+  return { shareable, truncated };
 }
 
 /** Factorial reads at most 25 employees' balances per request. */
@@ -613,10 +613,12 @@ const BALANCE_CHUNK = 25;
 async function balancesFor(client: UpstreamClient, employees: string[] | undefined, referenceDate?: string, withNames = true, own = false) {
   if (employees !== undefined && employees.length === 0) return { balances: [], truncated: false };
   const rows: Row[] = [];
-  let truncated = false;
   const chunks = employees === undefined ? [undefined] : Array.from({ length: Math.ceil(employees.length / BALANCE_CHUNK) }, (_, i) => employees.slice(i * BALANCE_CHUNK, (i + 1) * BALANCE_CHUNK));
-  const info = await allowances(client);
-  const shareable = own ? undefined : await shareableAllowances(client, info);
+  // A list of allowances or leave types cut short can leave a balance out (or unnamed), so the answer says it is cut short.
+  const { info, truncated: allowancesCut } = await allowances(client);
+  const types = own ? undefined : await shareableAllowances(client, info);
+  const shareable = types?.shareable;
+  let truncated = allowancesCut || types?.truncated === true;
   for (const chunk of chunks) {
     const stats = await listAll(client, 'timeoff/allowance_stats', { 'employee_ids[]': chunk, reference_date: referenceDate });
     rows.push(...(shareable === undefined ? stats.rows : stats.rows.filter(row => shareable.has(idOf(row.allowance_id) ?? ''))));
