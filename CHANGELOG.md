@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.6
+
+- `list_balances` and `list_team_balances` give only holiday balances (every leave type drawing on the allowance has Factorial's holiday identifier) and time off in lieu (funded by overtime). Any other balance, such as sick leave, or one whose kind cannot be told, is left out: an employee's balance by its name and use can be health data. `list_my_balances` still gives the person's own balances in full.
+- A balance list says it is cut short (`truncated`) also when the allowances or the leave types could not be read in full.
+
 ## 0.1.5
 
 - A leave in an answer no longer carries its type (`leaveType`, `leaveTypeId`): a type such as sick leave is health data. Leaves still have their days, status and dates.

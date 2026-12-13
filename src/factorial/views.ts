@@ -212,10 +212,14 @@ export const balanceShape = z.strictObject({
   scheduled: z.number().nullable().describe('Approved for later dates, not yet counted as used.'),
 });
 
-/** What the balances need from the allowances: name and unit. */
+/** What the balances need from the allowances: name and unit, and what tells whether others may see it. */
 export interface AllowanceInfo {
   readonly name: string | null;
   readonly unit: 'days' | 'hours' | null;
+  /** Funded by overtime hours (time off in lieu). */
+  readonly overtime?: boolean;
+  /** The leave types that draw on it, as Factorial gives them. */
+  readonly leaveTypeIds?: readonly string[];
 }
 
 function cycleAt(row: Row, referenceDate?: string): { start: string | null; end: string | null } {
