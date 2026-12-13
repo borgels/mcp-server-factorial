@@ -34,7 +34,7 @@ The MCP tool names have the prefix `factorial_` (the gateway catalog has them wi
 | Tool | Kind | Purpose |
 |---|---|---|
 | `check_connection` | read | That the connection works, and which company it belongs to. |
-| `list_org_units` | read | Workplaces, legal entities and teams with member counts and team leads. |
+| `list_org_units` | read | Workplaces, legal entities and teams with member counts, without naming anyone. |
 | `list_leave_types` | read | The company's leave types. |
 | `headcount` | read | Active employees, joiners and leavers, per workplace, legal entity and team. Counts only. |
 | `absence_summary` | read | Leaves of non-worked types, people away and working days absent (weekdays less company holidays, half days as 0.5) in a period, without names or types; counts are null below 3 people. |
@@ -43,7 +43,7 @@ The MCP tool names have the prefix `factorial_` (the gateway catalog has them wi
 | `update_employee` | write | Change name, preferred name, workplace, employee number or phone. Never the manager or time-off manager. |
 | `get_my_profile` | read, self | The person's own employee record and manager. |
 | `list_my_team` | read, team | The people in the person's team. |
-| `list_leaves` | read | Leaves of all employees or one, with type, days, status and when they were asked for. |
+| `list_leaves` | read | Leaves of all employees or one, with days, status and when they were asked for; never the leave type. |
 | `list_my_leaves` | read, self | The person's own leaves. |
 | `list_team_leaves` | read, team | The team's leaves, e.g. those waiting for a decision. |
 | `create_leave` | write | Register a leave for an employee. |
@@ -105,7 +105,7 @@ The MCP tool names have the prefix `factorial_` (the gateway catalog has them wi
 
 ## What is deliberately not exposed
 
-- **Personal data.** Whatever the token may read, an answer never holds an employee's national identifier or identity document, social security number, bank account or SWIFT code, home address, birthday, age, gender, nationality, personal email, emergency contact, disability, or the reason or notes of a termination. A leave is given without the employee's description and reason and without any medical field, since those can be health data. Clock records are given without their geolocation.
+- **Personal data.** Whatever the token may read, an answer never holds an employee's national identifier or identity document, social security number, bank account or SWIFT code, home address, birthday, age, gender, nationality, personal email, emergency contact, disability, or the reason or notes of a termination. A leave is given without its type, the employee's description and reason and any medical field, since those can be health data (a type such as sick leave tells it). Clock records are given without their geolocation.
 - **Not covered in 0.1.0.** Payroll, compensations and salaries, banking, finance and procurement, contracts and contract versions, performance reviews, trainings, IT management, custom fields, webhooks and Factorial's settings.
 - **Never.** No tool approves, pays or reimburses an expense, runs payroll, changes bank or identity details, terminates an employee, changes roles or permissions, or deletes a clock record.
 

@@ -354,7 +354,7 @@ describe('personal data that never leaves the server', () => {
       if (path === 'employees/employees') return page([employee]);
       if (path === 'employees/employees/2') return employee;
       if (path === 'timeoff/leaves') {
-        return page([{ id: 'l1', employee_id: 2, start_on: future, description: 'Calle Adaro 10', reason: 'Family reasons', medical_leave_type: 4, approved: null }]);
+        return page([{ id: 'l1', employee_id: 2, start_on: future, description: 'Calle Adaro 10', reason: 'Family reasons', medical_leave_type: 4, leave_type_id: 'lt-sick', leave_type_name: 'Sick leave', approved: null }]);
       }
       if (path === 'attendance/shifts') {
         return page([{ id: 'r1', employee_id: 2, date: future, in_location_latitude: 41.39, in_location_longitude: 2.17, out_location_latitude: 41.39, minutes: 480 }]);
@@ -372,7 +372,7 @@ describe('personal data that never leaves the server', () => {
       const serialised = JSON.stringify(answer);
       for (const value of SECRET_VALUES) expect(serialised, value).not.toContain(value);
       for (const field of FORBIDDEN) expect(serialised, field).not.toContain(`"${field}"`);
-      expect(serialised).not.toMatch(/latitude|longitude|41\.39|medical|"reason"|"description"/);
+      expect(serialised).not.toMatch(/latitude|longitude|41\.39|medical|"reason"|"description"|Sick leave|lt-sick|leaveType/);
     }
     expect(answers[3]?.structuredContent).toMatchObject({ records: [{ id: 'r1', minutes: 480 }] });
   });

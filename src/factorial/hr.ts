@@ -179,7 +179,6 @@ export async function listOrgUnits(client: UpstreamClient) {
       name: text(row.name),
       parentTeamId: idOf(row.parent_team_id),
       memberCount: Array.isArray(row.employee_ids) ? row.employee_ids.length : 0,
-      leadIds: (Array.isArray(row.lead_ids) ? row.lead_ids : []).map(idOf).filter((id): id is string => id !== null),
     })),
     truncated: locations.truncated || entities.truncated || teams.truncated,
   };
