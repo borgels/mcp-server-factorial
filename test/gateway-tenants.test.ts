@@ -187,7 +187,7 @@ const SAMPLE_INPUTS: Record<string, GatewayJsonObject> = {
   absence_summary: PERIOD,
   list_employees: { name: 'Ana' },
   get_employee: { employeeId: 'e1' },
-  update_employee: { employeeId: 'e1', managerId: 'e2' },
+  update_employee: { employeeId: 'e1', phoneNumber: '600000000' },
   get_my_profile: {},
   list_my_team: {},
   list_leaves: { employeeId: 'e1', status: 'pending' },

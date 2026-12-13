@@ -1,6 +1,6 @@
 {
   "name": "mcp-server-factorial",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "mcpName": "io.github.borgels/mcp-server-factorial",
   "description": "MCP server for the Factorial HR API: employees, time off, time tracking, shifts, documents, tasks, expenses and recruiting.",
   "type": "module",

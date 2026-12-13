@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.3
+
+- `update_employee` no longer changes an employee's manager or time-off approver (`managerId`, `timeoffManagerId`): they decide who is in a team lead's team and who approves whose leave, so they are permissions, and a call with either is refused before anything is sent.
+
 ## 0.1.2
 
 - The person's own case is also found by email: a company-wide change (deciding or deleting a leave or an overtime request, changing an employee, adding or correcting a clock record) is refused when the employee's work or login email is the person's address, even when the person's own employee could not be found by their work email. An owner Factorial does not give, or an employee read without both addresses, refuses the change.

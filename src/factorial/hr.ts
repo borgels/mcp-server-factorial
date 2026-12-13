@@ -377,8 +377,6 @@ export interface EmployeeUpdate {
   firstName?: string;
   lastName?: string;
   preferredName?: string;
-  managerId?: string;
-  timeoffManagerId?: string;
   locationId?: string;
   employeeNumber?: string;
   phoneNumber?: string;
@@ -386,32 +384,21 @@ export interface EmployeeUpdate {
 
 /**
  * Change an employee's work details. Only these fields: identity documents, social security number, bank account,
- * home address, personal email and contact are never sent from here. The manager and time-off manager decide who is in
- * a team lead's team, so a person can never change their own record here.
+ * home address, personal email and contact are never sent from here. The manager and time-off manager are never sent
+ * either: they decide who is in a team lead's team and who approves whose leave, so they are permissions, and
+ * permissions are never changed through this server. A person can never change their own record here.
  */
 export async function updateEmployee(client: UpstreamClient, input: EmployeeUpdate) {
   const body: Row = { id: input.employeeId };
   if (input.firstName !== undefined) body.first_name = input.firstName;
   if (input.lastName !== undefined) body.last_name = input.lastName;
   if (input.preferredName !== undefined) body.preferred_name = input.preferredName;
-  if (input.managerId !== undefined) body.manager_id = input.managerId;
-  if (input.timeoffManagerId !== undefined) body.timeoff_manager_id = input.timeoffManagerId;
   if (input.locationId !== undefined) body.location_id = input.locationId;
   if (input.employeeNumber !== undefined) body.company_identifier = input.employeeNumber;
   if (input.phoneNumber !== undefined) body.phone_number = input.phoneNumber;
   if (Object.keys(body).length === 1) throw new RefusedChangeError('no field to change was given');
-  if (input.managerId === input.employeeId || input.timeoffManagerId === input.employeeId) {
-    throw new RefusedChangeError('an employee cannot be their own manager');
-  }
   if (await isCallersOwn(client, input.employeeId)) {
     throw new OwnCaseError('you cannot change your own employee record here');
-  }
-  // The manager and time-off manager decide a team in Factorial, and so a team lead's reach here: nobody makes
-  // themselves anyone's manager through this tool. Checked as the own case, so also by the person's addresses.
-  for (const manager of [input.managerId, input.timeoffManagerId]) {
-    if (typeof manager === 'string' && (await isCallersOwn(client, manager))) {
-      throw new OwnCaseError('you cannot make yourself the manager of an employee here');
-    }
   }
   const answer = record(await client.put(`${P}/employees/employees/${encodePathParam(input.employeeId, 'employeeId')}`, body));
   return employeeView(answer);
