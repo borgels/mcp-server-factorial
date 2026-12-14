@@ -373,7 +373,7 @@ export const FACTORIAL_TOOLS: ToolDefinition[] = [
     name: 'factorial_update_employee',
     title: 'Update employee work details (Factorial)',
     description:
-      "Change an employee's name, preferred name, workplace, employee number or phone number. The manager and time-off approver decide who sees and approves whose data, so they are permissions and cannot be changed here. Bank account, identity documents, social security number, address and personal details cannot be changed here either.",
+      "Change an employee's name, preferred name, workplace or employee number. The manager and time-off approver decide who sees and approves whose data, so they are permissions and cannot be changed here. Bank account, identity documents, social security number, address, phone number and personal details cannot be changed here either.",
     inputShape: {
       employeeId: idSchema.describe('Employee id.'),
       firstName: freeText(100).optional(),
@@ -381,7 +381,6 @@ export const FACTORIAL_TOOLS: ToolDefinition[] = [
       preferredName: freeText(100).optional(),
       locationId: idSchema.optional().describe('Workplace id (list_org_units).'),
       employeeNumber: freeText(100).optional().describe("The company's own identifier for the employee."),
-      phoneNumber: freeText(40).optional(),
     },
     outputShape: employeeShape.shape,
     annotations: WRITE_TOOL_ANNOTATIONS,

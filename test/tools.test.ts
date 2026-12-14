@@ -39,7 +39,6 @@ const itemView = {
   locationId: null,
   legalEntityId: null,
   employeeNumber: null,
-  phoneNumber: null,
   seniorityDate: null,
   terminatedOn: null,
   isTerminating: null,

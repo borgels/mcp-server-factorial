@@ -40,7 +40,7 @@ The MCP tool names have the prefix `factorial_` (the gateway catalog has them wi
 | `absence_summary` | read | Leaves of non-worked types, people away and working days absent (weekdays less company holidays, half days as 0.5) in a period, without names or types; counts are null below 3 people. |
 | `list_employees` | read | Employees with work details, manager's name and workplace name. |
 | `get_employee` | read | One employee with work details. |
-| `update_employee` | write | Change name, preferred name, workplace, employee number or phone. Never the manager or time-off manager. |
+| `update_employee` | write | Change name, preferred name, workplace or employee number. Never the manager or time-off manager, and never the phone number. |
 | `get_my_profile` | read, self | The person's own employee record and manager. |
 | `list_my_team` | read, team | The people in the person's team. |
 | `list_leaves` | read | Leaves of all employees or one, with days, status and when they were asked for; never the leave type. |
