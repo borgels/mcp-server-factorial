@@ -28,7 +28,7 @@ function stub(key: string): typeof fetch {
     const path = `/items${(String(input).split('?')[0] ?? '').slice(`${API}/employees/employees`.length)}`;
     switch (path) {
       case '/items/numbers':
-        return json({ id: 'numbers', full_name: Number(key), phone_number: Number(key.slice(1, 7)), company_identifier: Number(`${key}9`), active: true });
+        return json({ id: 'numbers', full_name: Number(key), preferred_name: Number(key.slice(1, 7)), company_identifier: Number(`${key}9`), active: true });
       case '/items/body-fails':
         // The vendor's text and a piece of the key shorter than six characters.
         return failingBody(`Vendor diagnostic ${key.slice(0, 5)}`);
@@ -55,7 +55,7 @@ describe('the threat model, through callTool', () => {
     const result = await gw.callTool('get_employee', { employeeId: 'numbers' });
     expect(result.isError).toBeUndefined();
     // The number that is only a piece of the key is passed on as it came (as text in the fixed form).
-    expect(result.structuredContent).toMatchObject({ fullName: '‹redacted›', phoneNumber: '234567', employeeNumber: expect.stringMatching(/^‹redacted›/), active: true });
+    expect(result.structuredContent).toMatchObject({ fullName: '‹redacted›', preferredName: '234567', employeeNumber: expect.stringMatching(/^‹redacted›/), active: true });
     const serialised = JSON.stringify(result);
     expect(JSON.parse(serialised)).toEqual(result);
     expect(serialised).not.toContain(key);

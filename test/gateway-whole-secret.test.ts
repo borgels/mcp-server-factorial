@@ -87,7 +87,6 @@ describe('the whole key', () => {
         full_name: `before ${key} after`,
         preferred_name: `https://shop.factorial/?k=${encoded}`,
         company_identifier: JSON.stringify({ k: key }),
-        phone_number: key,
       };
       const result = await gatewayFor(key, body).callTool('get_employee', { employeeId: 'i1' });
       expect(result.isError).toBeUndefined();
@@ -95,7 +94,6 @@ describe('the whole key', () => {
         fullName: `before ${MARKER} after`,
         preferredName: `https://shop.factorial/?k=${MARKER}`,
         employeeNumber: `{"k":"${MARKER}"}`,
-        phoneNumber: MARKER,
       });
       const serialised = JSON.stringify(result);
       for (const form of [key, encoded, escaped]) expect(serialised).not.toContain(form);

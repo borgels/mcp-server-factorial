@@ -378,13 +378,13 @@ export interface EmployeeUpdate {
   preferredName?: string;
   locationId?: string;
   employeeNumber?: string;
-  phoneNumber?: string;
 }
 
 /**
  * Change an employee's work details. Only these fields: identity documents, social security number, bank account,
- * home address, personal email and contact are never sent from here. The manager and time-off manager are never sent
- * either: they decide who is in a team lead's team and who approves whose leave, so they are permissions, and
+ * home address, phone number, personal email and contact are never sent from here. Factorial has one phone number per
+ * employee and does not say whether it is a work or a private number, so it is neither read nor written. The manager
+ * and time-off manager are never sent either: they decide who is in a team lead's team and who approves whose leave, so they are permissions, and
  * permissions are never changed through this server. A person can never change their own record here.
  */
 export async function updateEmployee(client: UpstreamClient, input: EmployeeUpdate) {
@@ -394,7 +394,6 @@ export async function updateEmployee(client: UpstreamClient, input: EmployeeUpda
   if (input.preferredName !== undefined) body.preferred_name = input.preferredName;
   if (input.locationId !== undefined) body.location_id = input.locationId;
   if (input.employeeNumber !== undefined) body.company_identifier = input.employeeNumber;
-  if (input.phoneNumber !== undefined) body.phone_number = input.phoneNumber;
   if (Object.keys(body).length === 1) throw new RefusedChangeError('no field to change was given');
   if (await isCallersOwn(client, input.employeeId)) {
     throw new OwnCaseError('you cannot change your own employee record here');

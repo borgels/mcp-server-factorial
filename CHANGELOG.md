@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.7
+
+- An employee's phone number is no longer read or changed (`phoneNumber` is gone from `get_employee`, `list_employees`, `get_my_profile` and `update_employee`): Factorial has one phone number per employee and does not say whether it is a work or a private number, so it is treated as a private contact detail. A call to `update_employee` with `phoneNumber` is refused before anything is sent.
+
 ## 0.1.6
 
 - `list_balances` and `list_team_balances` give only holiday balances (every leave type drawing on the allowance has Factorial's holiday identifier) and time off in lieu (funded by overtime). Any other balance, such as sick leave, or one whose kind cannot be told, is left out: an employee's balance by its name and use can be health data. `list_my_balances` still gives the person's own balances in full.

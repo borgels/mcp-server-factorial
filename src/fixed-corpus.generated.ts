@@ -200,7 +200,7 @@ export const FIXED_CORPUS: readonly string[] = [
   "Carried over from earlier periods.",
   "Carry out a payment (money leaves an account).",
   "Change a supplier's bank details.",
-  "Change an employee's name, preferred name, workplace, employee number or phone number. The manager and time-off approver decide who sees and approves whose data, so they are permissions and cannot be changed here. Bank account, identity documents, social security number, address and personal details cannot be changed here either.",
+  "Change an employee's name, preferred name, workplace or employee number. The manager and time-off approver decide who sees and approves whose data, so they are permissions and cannot be changed here. Bank account, identity documents, social security number, address, phone number and personal details cannot be changed here either.",
   "Change pay or payroll details.",
   "Check connection (Factorial)",
   "Check that the connection to Factorial works and which company it belongs to.",

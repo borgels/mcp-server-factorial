@@ -293,12 +293,13 @@ describe('checks right before a change', () => {
 });
 
 describe('employee changes', () => {
-  it('sends only the work fields it was given, never bank or identity fields', async () => {
+  it('sends only the work fields it was given, never bank, identity or contact fields', async () => {
     const { gw, writes } = factorial((path, _url, init) => (init?.method === 'PUT' ? { id: 'e1', phone_number: '600000000' } : undefined));
-    const result = await gw.callTool('update_employee', { employeeId: 'e1', locationId: 'l2', phoneNumber: '600000000' });
+    const result = await gw.callTool('update_employee', { employeeId: 'e1', locationId: 'l2', employeeNumber: 'A7' });
     expect(result.isError).toBeUndefined();
-    expect(writes().map(call => call.body)).toEqual([{ id: 'e1', location_id: 'l2', phone_number: '600000000' }]);
-    for (const field of ['bankNumber', 'identifier', 'socialSecurityNumber', 'addressLine1', 'personalEmail']) {
+    expect(writes().map(call => call.body)).toEqual([{ id: 'e1', location_id: 'l2', company_identifier: 'A7' }]);
+    expect(result.structuredContent).not.toHaveProperty('phoneNumber');
+    for (const field of ['bankNumber', 'identifier', 'socialSecurityNumber', 'addressLine1', 'personalEmail', 'phoneNumber', 'contactNumber']) {
       const refused = await gw.callTool('update_employee', { employeeId: 'e1', [field]: 'x' });
       expect(refused.isError, field).toBe(true);
     }
@@ -313,7 +314,7 @@ describe('employee changes', () => {
 
   it('never changes a manager or time-off approver: they decide who sees and approves whose data', async () => {
     const { gw, writes } = factorial((path, _url, init) => (init?.method === 'PUT' ? { id: 'e1' } : undefined));
-    for (const input of [{ employeeId: 'e1', managerId: 'e2' }, { employeeId: 'e1', timeoffManagerId: 'e2' }, { employeeId: 'e1', phoneNumber: '600000000', managerId: 'e2' }]) {
+    for (const input of [{ employeeId: 'e1', managerId: 'e2' }, { employeeId: 'e1', timeoffManagerId: 'e2' }, { employeeId: 'e1', employeeNumber: 'A7', managerId: 'e2' }]) {
       const result = await gw.callTool('update_employee', input as never);
       expect(result.isError, JSON.stringify(input)).toBe(true);
     }
@@ -471,7 +472,7 @@ describe('the review of PR #5 (Codex and the value review)', () => {
       ['delete_leave', { leaveId: 'l1' }],
       ['approve_overtime_request', { requestId: 'o1' }],
       ['reject_overtime_request', { requestId: 'o1', reason: 'no' }],
-      ['update_employee', { employeeId: '1', phoneNumber: '600000000' }],
+      ['update_employee', { employeeId: '1', employeeNumber: 'A7' }],
     ];
     for (const [tool, input] of calls) {
       const result = await gw.callTool(tool, input as never, { actAs: { email: ME } });
@@ -757,7 +758,7 @@ describe('the standalone MCP server', () => {
 describe('the second review of PR #5', () => {
   it('never lets the person change their own record', async () => {
     const { gw, writes } = factorial(company());
-    const inputs: Array<Record<string, string>> = [{ employeeId: '1', phoneNumber: '600000000' }];
+    const inputs: Array<Record<string, string>> = [{ employeeId: '1', employeeNumber: 'A7' }];
     for (const input of inputs) {
       const result = await gw.callTool('update_employee', input, { actAs: { email: ME } });
       expect(result.isError, JSON.stringify(input)).toBe(true);
@@ -880,7 +881,7 @@ describe('the own case, after the value and security review of 0.1.1 (#11)', () 
       if (one) return people.find(e => String(e.id) === one[1]);
       return undefined;
     });
-    for (const input of [{ employeeId: '7', phoneNumber: '600000000' }]) {
+    for (const input of [{ employeeId: '7', employeeNumber: 'A7' }]) {
       const result = await gw.callTool('update_employee', input as never, { actAs: { email: private_ } });
       expect(result.isError, JSON.stringify(input)).toBe(true);
     }
